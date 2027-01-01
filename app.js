@@ -204,6 +204,7 @@ const V = {
         h('div.set', {}, h('label', { for: 'start' }, 'Start date'), h('input', { id: 'start', type: 'date', value: st.start, onchange: e => { if (e.target.value) { put('s:start:' + p.id, e.target.value); paint(true); } } })),
         pick('missed', 'If I miss a day', [['spread', 'Spread it out'], ['owe', 'Show what I owe'], ['slide', 'Slide the plan']], { spread: 'Missed chapters are shared over the days left, so you still finish on time.', owe: 'Every missed chapter shows on Today until it is read.', slide: 'The plan waits for you and the finish date moves.' }[cfg('missed')]),
         h('p.note', {}, 'You finish ' + fmt(dateOf(st, p.days), { month: 'long', day: 'numeric', year: 'numeric' }) + '.')),
+      remPanel(),
       h('h2.sect', {}, 'Look'), h('div.panel', {},
         h('div.set', {}, h('label', { for: 'nm' }, 'App name'), h('input', { id: 'nm', value: cfg('name'), maxlength: 24, onchange: e => { put('s:name', e.target.value.trim() || DEF.name); apply(); } })),
         h('div.set', {}, h('b', {}, 'Theme'), h('div.looks', {}, looks.map(([v, t, a, b]) => h('button', { 'aria-pressed': cfg('look') === v, onclick: () => { put('s:look', v); put('s:accent', ''); apply(); paint(true); } }, h('i', { style: `background:${a};--pp:${b}` }), t)))),
@@ -258,12 +259,12 @@ function apply() {
   $('txt')?.classList.toggle('nored', cfg('red') === 'off'); $('txt')?.classList.toggle('para', cfg('layout') === 'para');
 }
 function paint(soft) {
-  if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk)$/.test(document.activeElement.id)) return;
+  if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk|rt)$/.test(document.activeElement.id)) return;
   const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
   $('main').replaceChildren(...view.flat(9).filter(Boolean));
   $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
   const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), show = tab === 'shelf' && !sub;
-  $('strip').hidden = !show;
+  $('strip').hidden = !show; rem.later();
   if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${list.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
 }
 
@@ -433,12 +434,83 @@ function help() {
   $('reader').scrollTop = 0;
 }
 
+// ---------- daily reminder (the sender is in notifier/) ----------
+const PUSH = '';                   // address of the reminder service; empty hides everything about reminders
+const rem = {
+  key: 'daily-bread-reminder', busy: '', note: '',
+  get st() { try { return { time: '07:00', ...JSON.parse(localStorage.getItem(this.key) || '{}') }; } catch { return { time: '07:00' }; } },
+  put(o) { try { localStorage.setItem(this.key, JSON.stringify({ ...this.st, ...o })); } catch {} },     // kept apart from progress, because each phone has its own
+  get able() { return !!PUSH && !window.claude && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; },
+  get home() { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; },
+  async call(path, body) { const q = await fetch(PUSH + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}); if (!q.ok) throw q.status; return q.json(); },
+  async join(time) {
+    const reg = await navigator.serviceWorker.ready, { key } = await this.call('/key'), raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    let sub = await reg.pushManager.getSubscription(); const old = sub?.options?.applicationServerKey;
+    if (sub && old && String(new Uint8Array(old)) !== String(raw)) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    const j = sub.toJSON(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await this.call('/on', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, time, tz });
+    this.put({ on: true, time, sig: [j.endpoint, time, tz].join(), at: Date.now() }); await this.outline();
+  },
+  async on(time) {
+    this.note = ''; let p = 'denied'; try { p = await Notification.requestPermission(); } catch {}
+    if (p !== 'granted') { this.note = 'Notifications are blocked. In your phone’s Settings, find Daily Bread under Notifications, allow them, then try again.'; return false; }
+    try { await this.join(time); return true; } catch { this.note = 'Could not turn it on. Check your internet and try again.'; return false; }
+  },
+  retime(t) {                      // phone time wheels report every step, so wait until the person settles on one
+    const say = x => { const e = $('rn'); if (e) e.textContent = x; }; say('Saving…'); clearTimeout(this.rt);
+    this.rt = setTimeout(() => this.join(t).then(() => say(`You will get the day’s reading at ${clock(t)}.`), () => say('Could not save the new time. Check your internet; it will try again next time you open the app.')), 900);
+  },
+  async off() {
+    this.note = ''; this.put({ on: false });
+    try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) { await this.call('/off', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch {}
+  },
+  async sync() {                   // on opening: keep the sender right after travel, a new phone address or a changed permission
+    const s = this.st; if (!this.able || !s.on) return;
+    if (Notification.permission !== 'granted') { this.put({ on: false }); return; }
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(), sig = [sub?.endpoint, s.time, Intl.DateTimeFormat().resolvedOptions().timeZone].join();
+    if (!sub || sig !== s.sig || Date.now() - s.at > 3 * 864e5) await this.join(s.time); else await this.outline();
+  },
+  outline() {                      // leaves the coming year's readings on the phone, so the reminder can name them without telling the sender anything
+    if (!this.able || !this.st.on || !window.caches) return;
+    const st = status(), slide = cfg('missed') === 'slide', days = {};
+    for (let i = 0; i < 400; i++) { const iso = addDays(st.now, i), d = slide ? st.T : gap(st.start, iso) + 1; if (d < 1 || d > st.p.days) continue; const l = [...st.p.byDay[d], ...(i ? st.extra(d) : st.catchup)]; days[iso] = [d, refs(l) || 'a rest day']; }
+    const t = [...st.own, ...st.catchup], o = { name: cfg('name'), days, done: t.length && t.every(done) ? st.now : '' };
+    return caches.open('db-next').then(c => c.put('next.json', new Response(JSON.stringify(o)))).catch(() => {});
+  },
+  later() { clearTimeout(this.t); this.t = setTimeout(() => this.outline(), 800); }
+};
+const clock = t => { const [x, m] = t.split(':').map(Number); return new Date(2000, 0, 1, x, m).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
+async function setRem(on, time) { rem.busy = on ? 'Turning on…' : 'Turning off…'; paint(true); const ok = on ? await rem.on(time) : (await rem.off(), true); rem.busy = ''; paint(true); return ok; }
+function remPanel() {
+  const s = rem.st;
+  if (!PUSH || window.claude) return [];
+  if (!rem.able || (!rem.home && /iPhone|iPad|iPod/.test(navigator.userAgent))) return [h('h2.sect', {}, 'Daily reminder'), h('div.panel', {}, h('p.note', {}, 'To get reminders, add Daily Bread to your Home Screen and open it from the icon.'))];
+  return [h('h2.sect', {}, 'Daily reminder'), h('div.panel', { id: 'rem' },
+    h('div.set', {}, h('b', {}, 'Notify me every day'), h('div.seg', {}, [[true, 'On'], [false, 'Off']].map(([v, t]) => h('button', { 'aria-pressed': !!s.on === v, onclick: () => !rem.busy && !!rem.st.on !== v && setRem(v, rem.st.time) }, t))),
+      h('p.note', { id: 'rn', style: 'margin-top:-6px', 'aria-live': 'polite' }, rem.busy || rem.note || (s.on ? `You will get the day’s reading at ${clock(s.time)}.` : 'Reminders are off.'))),
+    h('div.set', {}, h('label', { for: 'rt' }, 'Time'), h('input', { id: 'rt', type: 'time', value: s.time, onchange: e => { const t = e.target.value.slice(0, 5); if (!t) return; rem.put({ time: t }); if (rem.st.on) rem.retime(t); } })),
+    s.on && h('div.set', {}, h('button.btn.q', { style: 'margin-bottom:14px', onclick: async () => { try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); await rem.call('/test', { endpoint: sub.endpoint }); toast('Sent. It should arrive in a few seconds'); } catch (e) { toast(e === 429 ? 'Wait ten seconds, then try again' : 'Could not send a test. Turn it off and on'); } } }, 'Send me a test')))];
+}
+function remAsk() {                // asks once, the first time the app is opened from its icon
+  if (!rem.able || !rem.home || rem.st.asked || rem.st.on || R) return;
+  const box = h('div', { id: 'ask', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'askt' }), close = () => { rem.put({ asked: true }); box.remove(); };
+  const msg = h('p.note', { 'aria-live': 'polite' }, 'You can change this any time in Settings.'), time = h('input', { id: 'at', type: 'time', value: rem.st.time });
+  const yes = h('button.btn.wide', { onclick: async () => { if (rem.busy) return; const t = time.value.slice(0, 5) || '07:00'; rem.put({ time: t }); rem.busy = yes.textContent = 'Turning on…'; const ok = await rem.on(t); rem.busy = ''; if (ok) { close(); toast('You will hear from Daily Bread at ' + clock(t)); } else { yes.textContent = 'Try again'; msg.textContent = rem.note; } paint(true); } }, 'Turn on');
+  box.append(h('div.panel', {}, h('h2', { id: 'askt' }, 'Want a daily reminder?'), h('p', {}, 'Get a notification each day with that day’s reading.'), h('div.set', {}, h('label', { for: 'at' }, 'Time'), time), yes, h('button.btn.q.wide', { style: 'margin-top:10px', onclick: close }, 'No thanks'), msg));
+  box.tabIndex = -1; document.body.append(box); box.focus();
+}
+
 // ---------- start ----------
 apply();
 const h0 = window.claude?.hot?.data; if (h0?.tab) { tab = h0.tab; draft = h0.draft || null; if (draft) sub = { builder: 1 }; }
 window.claude?.hot?.snapshot?.(() => ({ tab, draft }));
 paint(); if (tab === 'days' && !calView) $('now')?.scrollIntoView({ block: 'center' });
 connect().catch(() => {});
+const toToday = () => { if (location.hash === '#today') history.replaceState(null, '', location.pathname); $('ask')?.remove(); if (R) closeReader(); go('today'); };
+if (location.hash === '#today' && !window.claude) toToday();
+navigator.serviceWorker?.addEventListener('message', e => e.data === 'today' && toToday());
+remAsk(); setTimeout(() => rem.sync().then(() => tab === 'set' && !sub && paint(true)).catch(() => {}), 1500);
 try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch {}
 let seenDay = today();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else push(); });

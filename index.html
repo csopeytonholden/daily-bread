@@ -14,15 +14,17 @@
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=IM+Fell+English&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#38200f;--on:#f6e7c8;--onsub:#d9bf93;--panel:#f3e4c4;--ink:#33200f;--sub:#73552f;--line:#d9c090;--acc:#8a2b22;--acct:#fff3d9;--gold:#dcae52;--nav:#27150a;--wood:#6d4223;--empty:#553520;--red:#a81818;--ui:'EB Garamond',Georgia,serif;--title:'IM Fell English',Georgia,serif;color-scheme:light}
-[data-look=clean]{--bg:#eeeef4;--on:#15181d;--onsub:#5c6270;--panel:#fff;--ink:#15181d;--sub:#616775;--line:#dcdde4;--acc:#2c5c9a;--acct:#fff;--gold:#2c5c9a;--nav:#fff;--wood:#c6cad6;--empty:#8b90a0;--red:#c01818;--ui:system-ui,sans-serif;--title:system-ui,sans-serif}
+[data-look=clean]{--status:#2c5c9a;--bg:#eeeef4;--on:#15181d;--onsub:#5c6270;--panel:#fff;--ink:#15181d;--sub:#616775;--line:#dcdde4;--acc:#2c5c9a;--acct:#fff;--gold:#2c5c9a;--nav:#fff;--wood:#c6cad6;--empty:#8b90a0;--red:#c01818;--ui:system-ui,sans-serif;--title:system-ui,sans-serif}
 [data-look=night]{--bg:#0e1524;--on:#e5eaf6;--onsub:#9fabc4;--panel:#1a2540;--ink:#dfe6f5;--sub:#9fabc4;--line:#324064;--acc:#efcd78;--acct:#1a1608;--gold:#efcd78;--nav:#090e1a;--wood:#2c395a;--empty:#26324f;--red:#ff9184;color-scheme:dark}
 [data-look=sunrise]{--bg:#1b5363;--on:#fff8e6;--onsub:#bfdde2;--panel:#fff7e2;--ink:#17343d;--sub:#4b6a73;--line:#ead9ad;--acc:#b9480f;--acct:#fff;--gold:#f7c65a;--nav:#113c48;--wood:#f0b64a;--empty:#3c7482;--red:#b81414}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--on);font:17px/1.45 var(--ui);overflow-x:clip;-webkit-tap-highlight-color:transparent}
+/* iPhone Home Screen apps measure the screen too short when a page cannot scroll, which lifts the bottom bar. So every page is made just tall enough to scroll. */
+body{min-height:calc(100vh + env(safe-area-inset-top) + 2px);margin:0;background:var(--bg);color:var(--on);font:17px/1.45 var(--ui);overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
 h1,h2,h3{font-family:var(--title);font-weight:400;line-height:1.08;margin:0}[data-look=clean] :is(h1,h2,h3){font-weight:700}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}[hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+body::before{content:'';position:fixed;z-index:11;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--status,var(--bg))}
 main{max-width:760px;margin:auto;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 170px)}
 .top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:14px}.top h1{font-size:38px}.top p{margin:4px 0 0;color:var(--onsub)}
 .big{text-align:right;flex:none;color:var(--onsub);font-size:15px;line-height:1.2}.big b{display:block;font:400 32px/1 var(--title);color:var(--gold)}
@@ -55,9 +57,9 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;str
 .sw{display:flex;flex-wrap:wrap;gap:10px;padding:10px 0 14px}.sw button{width:44px;height:44px;border-radius:50%;border:3px solid var(--panel);box-shadow:0 0 0 1.5px var(--line)}.sw [aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
 .chg{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:6px;padding:12px 0}.chg button{min-height:46px;text-align:center;border:1.5px solid var(--line);border-radius:8px}.chg .did{background:var(--acc);color:var(--acct);border-color:var(--acc)}.chg .part{border-color:var(--acc)}
 .bks{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 12px}.bks button{padding:7px 10px;min-height:38px;border:1.5px solid var(--line);border-radius:7px;font-size:15px}.bks [aria-pressed=true]{background:var(--acc);color:var(--acct);border-color:var(--acc)}
-#reader{position:fixed;inset:0;z-index:10;background:var(--panel);color:var(--ink);overflow-y:auto;-webkit-overflow-scrolling:touch}
+#reader{position:fixed;inset:0;z-index:10;background:var(--panel);color:var(--ink);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .rt{position:sticky;top:0;z-index:2;background:var(--panel);display:flex;align-items:center;gap:4px;padding:calc(env(safe-area-inset-top) + 6px) 8px 6px;border-bottom:1px solid var(--line)}.rt h2{flex:1;font-size:21px;text-align:center}.rt button{width:46px;height:46px;display:grid;place-items:center;border-radius:8px}
-#txt{max-width:680px;margin:auto;padding:22px 20px 220px;font-family:var(--read);font-size:var(--fs);line-height:1.55}#txt h3{font-size:1.9em;margin-bottom:4px}#txt .pt{font-style:italic;color:var(--sub);margin:0 0 14px}
+#txt{min-height:100vh;max-width:680px;margin:auto;padding:22px 20px 220px;font-family:var(--read);font-size:var(--fs);line-height:1.55}#txt h3{font-size:1.9em;margin-bottom:4px}#txt .pt{font-style:italic;color:var(--sub);margin:0 0 14px}
 .v{display:block;margin:0 0 .5em;cursor:pointer;border-radius:4px}.v sup{font:600 .62em var(--ui);color:var(--sub);margin-right:.35em;line-height:0}.para .v{display:inline}.para .v::after{content:' '}.para .br{display:block;height:.7em}
 .v q{quotes:none;color:var(--red)}.nored .v q{color:inherit}.v.on{text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:4px;text-decoration-style:dotted}.v.say{box-shadow:-10px 0 0 var(--panel),-14px 0 0 var(--acc)}.para .v.say{box-shadow:none;background:#dcae5255}
 .h1{background:#f8d54a88}.h2{background:#8fd08a88}.h3{background:#8cc1ef88}.h4{background:#f3a1b888}

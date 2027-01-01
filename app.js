@@ -284,7 +284,7 @@ async function openReader(i, list, at) {
   say.stop();
   if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
   R = { i, list }; sel = null; opts = false;
-  const box = $('reader'); box.hidden = false; document.body.style.overflow = 'hidden';
+  const box = $('reader'); box.hidden = false;
   box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: closeReader }, ic('back')), h('h2', {}, ref(i)), h('button', { 'aria-label': 'Text options', onclick: () => { opts = !opts; drawOpts(); } }, ic('aa')), h('button', { id: 'pl', 'aria-label': 'Read aloud', onclick: () => say.toggle() }, ic('play'))), h('div.opts', { id: 'ro', hidden: true }), h('div', { id: 'txt' }, 'Opening…'), h('div.rb', { id: 'rb' }));
   box.scrollTop = 0; apply(); bar();
   const me = R; let d;
@@ -297,7 +297,7 @@ async function openReader(i, list, at) {
 }
 const nextItem = () => R?.list?.find(x => !done(x) && x.k !== R.i.item?.k);
 const mark = () => document.querySelectorAll('#txt .v').forEach(e => { const v = +e.id.slice(1), c = get(`h:${R.i.b}.${R.i.c}.${v}`, 0); e.className = 'v' + (c ? ' h' + c : '') + (v === sel ? ' on' : '') + (v === say.v ? ' say' : ''); });
-function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); document.body.style.overflow = ''; paint(true); }
+function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); paint(true); }
 function drawOpts() {
   $('ro').hidden = !opts; if (!opts) return;
   const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); if (k === 'reader' && say.on) say.start(say.v); drawOpts(); } }, t))));

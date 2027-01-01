@@ -1,0 +1,349 @@
+{
+// ---------- small helpers ----------
+const $ = id => document.getElementById(id);
+const h = (tag, props = {}, ...kids) => {
+  const [t, ...cls] = tag.split('.'), e = document.createElement(t || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || (v === false && !k.startsWith('aria-'))) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'style') e.style.cssText = v;
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true && !k.startsWith('aria-') ? '' : v);
+  }
+  e.append(...kids.flat(9).filter(x => x != null && x !== false));
+  return e;
+};
+const ICONS = { shelf: 'M4 4h4v16H4zM10 7h4v13h-4zM16 5l4-1 1 15-4 1z', today: 'M12 3v3M5 6l2 2M19 6l-2 2M7 14a5 5 0 0 1 10 0M3 18h18', days: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', play: 'M8 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', aa: 'M3 18l5-13 5 13M5 13h6M15 18l3-8 3 8M16 15h4', check: 'M5 12l5 5 9-10' };
+const ic = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICONS[n]); s.append(p); return s; };
+const toast = t => { $('toast').replaceChildren(h('span', {}, t)); clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').replaceChildren(), 2600); };
+const pad = n => String(n).padStart(2, '0');
+const isoOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const today = () => isoOf(new Date());
+const dt = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (iso, n) => { const d = dt(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+const gap = (a, b) => { const u = x => { const [y, m, d] = x.split('-').map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((u(b) - u(a)) / 864e5); };
+const fmt = (iso, o = { weekday: 'long', month: 'long', day: 'numeric' }) => dt(iso).toLocaleDateString('en-US', o);
+
+// ---------- saved state: one map of key -> [value, time]; the newest time wins when devices merge ----------
+// s:* settings, p:* custom plans, d:<plan>:<reading> date read, h:<book>.<chapter>.<verse> highlight
+const KEY = 'daily-bread-v1';
+let S = {};
+try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', red: 'on', layout: 'lines', label: 'both', rate: 1, voice: '', auto: 'on' };
+const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
+const cfg = k => get('s:' + k, DEF[k]);
+const put = (k, v) => { S[k] = [v, Date.now()]; dirty(k); };
+const groupOf = k => k.startsWith('d:') ? 'done-' + k.split(':')[1] : k.startsWith('h:') ? 'highlights' : 'core';
+const saveLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+const merge = m => { let ch = false; for (const k in m) { const a = m[k], b = S[k]; if (Array.isArray(a) && typeof a[1] === 'number' && /^[sdph]:/.test(k) && (!b || a[1] > b[1])) { S[k] = [a[0], a[1]]; ch = true; } } return ch; };
+let col = null, ready = false, busy = false, where = 'on this device', pend = new Set(), timer;
+const dirty = k => { saveLocal(); pend.add(groupOf(k)); clearTimeout(timer); timer = setTimeout(push, 700); };
+async function push() {
+  if (!ready || busy || !pend.size) return;
+  busy = true;
+  const g = [...pend][0]; pend.delete(g);
+  const m = {}; for (const k in S) if (groupOf(k) === g) m[k] = S[k];
+  let ok = true;
+  try { await col.doc(g).set({ m }); where = 'to your Claude account, and on this device'; }
+  catch { ok = false; pend.add(g); where = 'on this device only for now'; }
+  busy = false;
+  if (pend.size) { clearTimeout(timer); timer = setTimeout(push, ok ? 50 : 8000); }
+}
+async function connect() {
+  if (!window.claude?.use) return;
+  const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+  const id = user && await user.id();
+  if (!db || !id) return;
+  col = db.collection('data/users/' + id);
+  col.onSnapshot(q => {
+    let ch = false; const seen = {};
+    for (const d of q.docs) { const m = d.data()?.m || {}; seen[d.id] = m; ch = merge(m) || ch; }
+    if (!q.metadata.fromCache && !q.metadata.hasPendingWrites) {
+      ready = true; where = 'to your Claude account, and on this device';
+      for (const k in S) { const r = seen[groupOf(k)]?.[k]; if (!r || r[1] < S[k][1]) pend.add(groupOf(k)); }
+      push();
+    }
+    if (ch) { saveLocal(); planCache = {}; paint(true); }
+  }, () => { ready = false; where = 'on this device'; });
+}
+
+// ---------- plans ----------
+const OT = [...Array(39).keys()], NT = [...Array(27).keys()].map(i => i + 39);
+const SETS = { 'Old Testament': OT, 'New Testament': NT, 'Law': [0, 1, 2, 3, 4], 'History': OT.slice(5, 17), 'Poetry': [17, 18, 19, 20, 21], 'Prophets': OT.slice(22), 'Gospels': [39, 40, 41, 42], 'Letters': NT.slice(5, 26) };
+const STARTERS = [
+  { name: 'Straight through', days: 365, tracks: [{ b: [...OT, ...NT], x: 1 }] },
+  { name: 'Old and New daily', days: 365, tracks: [{ b: OT, x: 1 }, { b: NT, x: 1 }] },
+  { name: 'Four-part daily', days: 365, tracks: [{ b: OT.filter(i => i !== 18 && i !== 19), x: 1 }, { b: NT, x: 1 }, { b: [18], x: 2 }, { b: [19], x: 12 }] },
+  { name: 'New Testament in 90 days', days: 90, tracks: [{ b: NT, x: 1 }] }];
+let planCache = {};
+const customs = () => Object.keys(S).filter(k => k.startsWith('p:') && S[k][0]).map(k => ({ id: k.slice(2), ...S[k][0] }));
+function build(def, id) {           // spread each part's chapters over the days, balanced by length
+  const items = [], count = {};
+  def.tracks.forEach((t, ti) => {
+    const ch = []; for (let r = 0; r < t.x; r++) for (const b of t.b) WORDS[b].forEach((w, c) => ch.push([b, c + 1, w]));
+    const tot = ch.reduce((a, c) => a + c[2], 0); let run = 0;
+    for (const [b, c, w] of ch) { const n = count[b + '.' + c] = (count[b + '.' + c] || 0) + 1; items.push({ k: `d:${id}:${b}.${c}.${n}`, d: Math.min(def.days, Math.floor((run + w / 2) / tot * def.days) + 1), t: ti, b, c }); run += w; }
+  });
+  return items.sort((a, b) => a.d - b.d || a.t - b.t);
+}
+function plan(id = cfg('plan')) {
+  if (planCache[id]) return planCache[id];
+  let p;
+  const c = S['p:' + id]?.[0];
+  if (c) p = { id, name: c.name, days: c.days, items: build(c, id) };
+  else { id = 'mch'; p = { id, name: 'M’Cheyne', days: 365, items: MCH.flatMap((d, i) => d.flatMap((r, t) => r.map((x, n) => ({ k: `d:mch:${i + 1}.${t}.${n}`, d: i + 1, t, b: x[0], c: x[1], s: x[2], e: x[3] })))) }; }
+  p.byDay = Array.from({ length: p.days + 1 }, () => []);
+  p.items.forEach(i => p.byDay[i.d].push(i));
+  return planCache[id] = p;
+}
+const startOf = id => get('s:start:' + id, '2027-01-01');
+const done = i => get(i.k, null);
+const words = i => i.s ? WORDS[i.b][i.c - 1] * (i.e - i.s + 1) / VERSES[i.b][i.c - 1] : WORDS[i.b][i.c - 1];
+const mins = l => Math.max(1, Math.round(l.reduce((a, i) => a + words(i), 0) / 220));
+const nm = b => b === 18 ? 'Psalm' : NAMES[b];
+const ref = i => nm(i.b) + (WORDS[i.b].length > 1 ? ' ' + i.c : '') + (i.s ? ':' + i.s + '-' + i.e : '');
+function refs(l) {                 // "Genesis 9-10, Matthew 9"
+  const o = [];
+  for (const i of l) { const p = o[o.length - 1]; if (p && p.b === i.b && p.z + 1 === i.c && !i.s && !p.s) p.z = i.c; else o.push({ b: i.b, c: i.c, z: i.c, s: i.s, e: i.e }); }
+  return o.map(p => p.z > p.c ? (p.b === 18 ? 'Psalms' : NAMES[p.b]) + ' ' + p.c + '-' + p.z : ref(p)).join(', ');
+}
+// What is due now. "spread" shares missed chapters evenly over the days that are left.
+function status() {
+  const p = plan(), now = today(), start = startOf(p.id);
+  let T = gap(start, now) + 1;
+  const before = T < 1, over = T > p.days, mode = cfg('missed');
+  T = Math.max(1, Math.min(p.days, T));
+  if (mode === 'slide') { const f = p.byDay.findIndex((l, d) => d && l.some(i => !done(i) || done(i) === now)); if (f > 0) T = Math.min(T, f); }
+  const late = p.items.filter(i => i.d < T && (!done(i) || done(i) === now));
+  const left = p.days - T + 1, per = mode === 'spread' && !over ? Math.ceil(late.length / left) : late.length;
+  return { p, now, start, T, before, over, late, per, own: p.byDay[T], catchup: late.slice(0, per), extra: d => mode === 'spread' && d > T ? late.slice(per * (d - T), per * (d - T + 1)) : [] };
+}
+const dateOf = (st, d) => cfg('missed') === 'slide' ? addDays(st.now, d - st.T) : addDays(st.start, d - 1);
+const dayLabel = (st, d) => { const a = 'Day ' + d, b = fmt(dateOf(st, d), { weekday: 'short', month: 'short', day: 'numeric' }), l = cfg('label'); return l === 'day' ? a : l === 'date' ? b : a + ', ' + b; };
+function streak() {
+  const set = new Set(); for (const k in S) if (k.startsWith('d:') && /^\d{4}-/.test(S[k][0] || '')) set.add(S[k][0]);
+  let d = today(), n = 0; if (!set.has(d)) d = addDays(d, -1);
+  while (set.has(d)) { n++; d = addDays(d, -1); } return n;
+}
+const pct = p => { const n = p.items.filter(done).length / p.items.length * 100; return n && n < 10 ? n.toFixed(1) : String(Math.floor(n)); };
+const tick = (i, on) => { put(i.k, on ? today() : null); };
+
+// ---------- screens ----------
+let tab = { calendar: 'days' }[cfg('first')] || cfg('first'), month = null, calView = cfg('first') === 'calendar', sub = null, draft = null;
+const TABS = [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'Days'], ['set', 'Settings']];
+const go = (t, s = null) => { tab = t; sub = s; paint(); scrollTo(0, 0); };
+const head = (title, line, right) => h('div.top', {}, h('div', {}, h('h1', {}, title), line && h('p', {}, line)), right);
+const itemRow = (i, list, small) => {
+  const on = !!done(i);
+  return h('div.row' + (on ? '.did' : ''), {}, h('button.go', { onclick: () => openReader(i, list) }, ref(i), h('small', {}, small || 'About ' + mins([i]) + ' min')),
+    h('button.ck', { role: 'checkbox', 'aria-checked': on, 'aria-label': ref(i) + ' read', onclick: () => { tick(i, !on); paint(true); } }, h('i', {}, ic('check'))));
+};
+const COLORS = ['#7c2a22', '#2c5140', '#23406a', '#8a5a1c', '#4c2f5e', '#1f5a63', '#6b3b1c'];
+const ROWS = [[0, 10], [10, 20], [20, 30], [30, 39], [39, 48], [48, 57], [57, 66]];
+const V = {
+  shelf() {
+    const st = status(), p = st.p, n = Array(66).fill(0), t = Array(66).fill(0);
+    p.items.forEach(i => { t[i.b]++; if (done(i)) n[i.b]++; });
+    const full = n.filter((x, b) => t[b] && x === t[b]).length, s = streak();
+    const row = ([a, z]) => h('div.shelf', {}, NAMES.slice(a, z).map((name, j) => {
+      const b = a + j, f = t[b] ? n[b] / t[b] : 0, w = Math.sqrt(WORDS[b].reduce((x, y) => x + y, 0));
+      return h('button.sp' + (f === 1 ? '.full' : '') + (t[b] ? '' : '.out'), { 'aria-label': `${name}, ${Math.round(f * 100)}% read`, onclick: () => go('shelf', { book: b }), style: `--c:${COLORS[(b * 3 + (b >> 2)) % 7]};--p:${f ? Math.max(6, f * 100) : 0}%;flex-grow:${(w / 60).toFixed(2)};height:${b === 21 ? 112 : 98 + (b * 7) % 5 * 3.5}px` }, name);
+    }));
+    return [head(cfg('name'), `Day ${st.T} of ${p.days}, ${fmt(st.now)}`, h('div.big', {}, h('b', {}, pct(p) + '%'), full ? full + ' of 66 finished' : 'read')),
+      s > 0 && h('p.onbg', { style: 'margin:-6px 0 14px' }, s === 1 ? '1 day streak' : s + ' day streak'),
+      h('h2.sect', {}, 'Old Testament'), ROWS.slice(0, 4).map(row), h('h2.sect', {}, 'New Testament'), ROWS.slice(4).map(row)];
+  },
+  book(b) {
+    const p = plan(), by = {}; p.items.filter(i => i.b === b).forEach(i => (by[i.c] ||= []).push(i));
+    const all = Object.values(by).flat(), n = all.filter(done).length;
+    return [h('button.btn.q', { onclick: () => go('shelf'), style: 'margin-bottom:16px' }, 'Back to shelf'), head(NAMES[b], all.length ? `${n} of ${all.length} readings done in this plan` : 'Not part of this plan'),
+      h('div.panel', {}, h('div.chg', {}, WORDS[b].map((_, c) => { const l = by[c + 1] || [], d = l.filter(done).length; return h('button' + (l.length && d === l.length ? '.did' : d ? '.part' : ''), { onclick: () => openReader({ b, c: c + 1 }, null), 'aria-label': `Chapter ${c + 1}` }, String(c + 1)); })), h('p.note', {}, 'Tap a chapter to read it. An outline means it has been read once and comes around again.'))];
+  },
+  today() {
+    const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), s = streak();
+    return [head('Today', fmt(st.now), h('div.big', {}, h('b', {}, String(s)), 'day streak')),
+      st.before && h('p.onbg', {}, `Your plan starts ${fmt(st.start)}. You can read ahead.`), st.over && h('p.onbg', {}, 'The last day has passed. Anything left is listed here.'),
+      h('div.panel', {}, st.own.map(i => itemRow(i, list)), !st.own.length && h('p', {}, 'No new chapters today.')),
+      st.catchup.length > 0 && [h('h2.sect', {}, 'Catch-up'), h('p.onbg', { style: 'margin:0 0 8px' }, cfg('missed') === 'spread' && !st.over ? `${st.late.length} missed, shared over the ${st.p.days - st.T + 1} days left. You still finish on time.` : 'Missed from earlier days'), h('div.panel', {}, st.catchup.map(i => itemRow(i, list, 'From day ' + i.d)))],
+      left.length ? h('button.btn.wide', { onclick: () => openReader(left[0], list) }, `Read ${ref(left[0])}`) : h('h2', { style: 'font-size:28px;text-align:center;color:var(--gold)' }, 'All done for today'),
+      h('p.onbg', { style: 'text-align:center' }, left.length ? `About ${mins(left)} minutes left, day ${st.T} of ${st.p.days}` : st.T < st.p.days ? 'Next: ' + refs([...st.p.byDay[st.T + 1], ...st.extra(st.T + 1)]) : 'You have reached the last day.')];
+  },
+  days() {
+    const st = status(), p = st.p;
+    const seg = h('div.seg.onseg', {}, [['List', false], ['Month', true]].map(([t, v]) => h('button', { 'aria-pressed': calView === v, onclick: () => { calView = v; paint(); } }, t)));
+    if (!calView) return [head(p.name, `${p.days} days, ${pct(p)}% read`), h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, seg, h('button.btn.q', { onclick: () => $('now')?.scrollIntoView({ block: 'center' }) }, 'Go to today')),
+      h('div.panel.days', {}, p.byDay.slice(1).map((l, x) => { const d = x + 1, ex = st.extra(d), all = l.length && l.every(done); return h('button.day' + (all ? '.did' : '') + (d === st.T ? '.now' : ''), { id: d === st.T ? 'now' : null, onclick: () => go('days', { day: d }) }, h('small', {}, dayLabel(st, d)), refs(l) || 'Rest day', ex.length > 0 && h('em', {}, ' + ' + refs(ex))); }))];
+    month ||= st.now.slice(0, 7);
+    const [y, m] = month.split('-').map(Number), lead = new Date(y, m - 1, 1).getDay(), len = new Date(y, m, 0).getDate();
+    const mv = n => { const d = new Date(y, m - 1 + n, 1); month = d.getFullYear() + '-' + pad(d.getMonth() + 1); paint(true); };
+    return [head(p.name, `${p.days} days, ${pct(p)}% read`), seg, h('div.panel', {}, h('div.mon', {}, h('button.ck', { onclick: () => mv(-1), 'aria-label': 'Previous month' }, ic('back')), h('h2', {}, new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })), h('button.ck', { onclick: () => mv(1), 'aria-label': 'Next month' }, ic('next'))),
+      h('div.cal', {}, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => h('span', {}, x)), Array.from({ length: lead }, () => h('div')), Array.from({ length: len }, (_, x) => {
+        const iso = month + '-' + pad(x + 1), d = gap(dateOf(st, 1), iso) + 1, l = p.byDay[d] || [], n = l.filter(done).length, ok = d >= 1 && d <= p.days;
+        return h('button' + (l.length && n === l.length ? '.did' : n ? '.part' : '') + (iso === st.now ? '.now' : '') + (ok ? '' : '.off'), { onclick: () => ok && go('days', { day: d }), 'aria-label': fmt(iso) + (ok ? ', day ' + d : '') }, String(x + 1)); })))];
+  },
+  day(d) {
+    const st = status(), l = st.p.byDay[d], ex = st.extra(d), all = [...l, ...ex], full = all.length > 0 && all.every(done);
+    return [h('button.btn.q', { onclick: () => { go('days'); $('now') && !calView && $('now').scrollIntoView({ block: 'center' }); }, style: 'margin-bottom:16px' }, 'Back to days'), head('Day ' + d, fmt(dateOf(st, d))),
+      h('div.panel', {}, all.map(i => itemRow(i, all, ex.includes(i) ? 'Catch-up from day ' + i.d : null)), !all.length && h('p', {}, 'Nothing scheduled.')),
+      all.length > 0 && h('button.btn.wide', { onclick: () => { all.forEach(i => { if (!!done(i) === full) tick(i, !full); }); paint(true); } }, full ? 'Mark day unread' : 'Mark whole day read')];
+  },
+  set() {
+    const st = status(), p = st.p;
+    const pick = (k, label, opts, note) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, opts.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); paint(true); } }, t))), note && h('p.note', { style: 'margin-top:-6px' }, note));
+    const sure = (text, again, fn) => { let armed = false; const b = h('button.btn.q.wide', { style: 'margin:0 0 10px', onclick: () => { if (!armed) { armed = true; b.textContent = again; setTimeout(() => { armed = false; b.textContent = text; }, 4000); return; } fn(); paint(true); } }, text); return b; };
+    const voices = window.speechSynthesis ? speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)) : [];
+    const looks = [['leather', 'Leather', '#38200f', '#f3e4c4'], ['clean', 'Clean', '#dfe3ec', '#fff'], ['night', 'Night', '#0e1524', '#2b3a61'], ['sunrise', 'Sunrise', '#1b5363', '#f7c65a']];
+    const hl = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).length;
+    return [head('Settings', `Saved ${where}`),
+      h('h2.sect', {}, 'Plan'), h('div.panel', {},
+        h('div.set', {}, h('b', {}, 'Reading plan'), h('div.seg', {}, [{ id: 'mch', name: 'M’Cheyne' }, ...customs()].map(x => h('button', { 'aria-pressed': p.id === x.id, onclick: () => { put('s:plan', x.id); paint(true); } }, x.name))), h('div', { style: 'display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap' }, h('button.btn', { onclick: () => { draft = structuredClone({ ...STARTERS[0], id: null }); go('set', { builder: 1 }); } }, 'Build my own plan'), p.id !== 'mch' && h('button.btn.q', { onclick: () => { draft = structuredClone({ ...S['p:' + p.id][0], id: p.id }); go('set', { builder: 1 }); } }, 'Edit this plan'))),
+        h('div.set', {}, h('label', { for: 'start' }, 'Start date'), h('input', { id: 'start', type: 'date', value: st.start, onchange: e => { if (e.target.value) { put('s:start:' + p.id, e.target.value); paint(true); } } })),
+        pick('missed', 'If I miss a day', [['spread', 'Spread it out'], ['owe', 'Show what I owe'], ['slide', 'Slide the plan']], { spread: 'Missed chapters are shared over the days left, so you still finish on time.', owe: 'Every missed chapter shows on Today until it is read.', slide: 'The plan waits for you and the finish date moves.' }[cfg('missed')]),
+        h('p.note', {}, 'You finish ' + fmt(dateOf(st, p.days), { month: 'long', day: 'numeric', year: 'numeric' }) + '.')),
+      h('h2.sect', {}, 'Look'), h('div.panel', {},
+        h('div.set', {}, h('label', { for: 'nm' }, 'App name'), h('input', { id: 'nm', value: cfg('name'), maxlength: 24, onchange: e => { put('s:name', e.target.value.trim() || DEF.name); apply(); } })),
+        h('div.set', {}, h('b', {}, 'Theme'), h('div.looks', {}, looks.map(([v, t, a, b]) => h('button', { 'aria-pressed': cfg('look') === v, onclick: () => { put('s:look', v); put('s:accent', ''); apply(); paint(true); } }, h('i', { style: `background:${a};--pp:${b}` }), t)))),
+        h('div.set', {}, h('b', {}, 'Accent color'), h('div.sw', {}, ['', '#8a2b22', '#2c5c9a', '#2f6b4a', '#6a3f86', '#9a5410', '#333333'].map(c => h('button', { 'aria-label': c ? 'Accent ' + c : 'Theme color', 'aria-pressed': cfg('accent') === c, style: c ? 'background:' + c : 'background:conic-gradient(#8a2b22,#9a5410,#2f6b4a,#2c5c9a,#6a3f86,#8a2b22)', onclick: () => { put('s:accent', c); apply(); paint(true); } })))),
+        pick('first', 'Open to', [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'List'], ['calendar', 'Calendar']]),
+        pick('label', 'Day titles', [['both', 'Day and date'], ['day', 'Day only'], ['date', 'Date only']])),
+      h('h2.sect', {}, 'Reading'), h('div.panel', {}, readOpts(pick),
+        h('div.set', {}, h('label', { for: 'rate' }, 'Read-aloud speed'), h('input', { id: 'rate', type: 'range', min: .7, max: 1.5, step: .1, value: cfg('rate'), onchange: e => put('s:rate', +e.target.value) })),
+        voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Read-aloud voice'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
+        pick('auto', 'After a chapter is read aloud', [['on', 'Tick it and keep going'], ['off', 'Stop']]),
+        h('div.set', {}, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
+      h('h2.sect', {}, 'Progress'), h('div.panel', { style: 'padding-top:16px' },
+        h('p.note', { style: 'margin-top:0' }, `${p.items.filter(done).length} of ${p.items.length} readings done.`),
+        sure('Mark read up to yesterday', 'Tap again to mark them all', () => p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); })),
+        sure('Mark all unread', 'Tap again to clear this plan', () => p.items.forEach(i => { if (done(i)) put(i.k, null); })),
+        sure('Start over from today', 'Tap again to restart', () => { p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
+      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
+  },
+  hl() {
+    const l = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).map(k => k.slice(2).split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const box = h('div.panel', {}, l.map(([b, c, v]) => { const sp = h('span.h' + S[`h:${b}.${c}.${v}`][0], {}, '…'); book(b).then(x => sp.textContent = plain(x.c[c - 1][v - 1])).catch(() => {}); return h('div.row', {}, h('button.go', { onclick: () => openReader({ b, c }, null, v) }, h('small', {}, `${nm(b)} ${c}:${v}`), sp)); }), !l.length && h('p', {}, 'Tap a verse while reading, then pick a color.'));
+    return [h('button.btn.q', { onclick: () => go('set'), style: 'margin-bottom:16px' }, 'Back to settings'), head('Highlights', l.length + (l.length === 1 ? ' verse' : ' verses')), box];
+  },
+  builder() {
+    const d = draft, re = () => paint(true), good = d.tracks.length && d.tracks.every(t => t.b.length) && d.days > 0;
+    const items = good ? build(d, 'x') : [], avg = good ? Math.max(1, Math.round(items.reduce((a, i) => a + words(i), 0) / d.days / 220)) : 0;
+    return [h('button.btn.q', { onclick: () => go('set'), style: 'margin-bottom:16px' }, 'Cancel'), head(d.id ? 'Edit plan' : 'Build a plan', 'Each part is read a little every day'),
+      !d.id && h('div.panel', {}, h('div.set', {}, h('b', {}, 'Start from'), h('div.seg', {}, STARTERS.map(s => h('button', { 'aria-pressed': d.name === s.name, onclick: () => { draft = structuredClone({ ...s, id: null }); re(); } }, s.name))))),
+      h('div.panel', {}, h('div.set', {}, h('label', { for: 'pn' }, 'Plan name'), h('input', { id: 'pn', value: d.name, maxlength: 30, oninput: e => d.name = e.target.value })), h('div.set', {}, h('label', { for: 'pd' }, 'Days to finish'), h('input', { id: 'pd', type: 'number', inputmode: 'numeric', min: 1, max: 1100, value: d.days, onchange: e => { d.days = Math.max(1, Math.min(1100, Math.round(+e.target.value) || 365)); re(); } }))),
+      d.tracks.map((t, ti) => h('div.panel', { style: 'padding-top:14px' }, h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'font-size:24px' }, 'Part ' + (ti + 1)), d.tracks.length > 1 && h('button.btn.q', { onclick: () => { d.tracks.splice(ti, 1); re(); } }, 'Remove')),
+        h('p.note', {}, t.b.length ? t.b.length + (t.b.length === 1 ? ' book: ' : ' books, starting with ') + NAMES[t.b[0]] : 'Pick at least one book'),
+        h('div.bks', {}, Object.entries(SETS).map(([n, l]) => h('button', { 'aria-pressed': l.every(b => t.b.includes(b)), onclick: () => { const on = l.every(b => t.b.includes(b)); t.b = (on ? t.b.filter(b => !l.includes(b)) : [...new Set([...t.b, ...l])]).sort((a, b) => a - b); re(); } }, n))),
+        h('details', { open: !!t.open, ontoggle: e => t.open = e.target.open }, h('summary', { style: 'padding:8px 0;cursor:pointer' }, 'Choose single books'), h('div.bks', {}, NAMES.map((n, b) => h('button', { 'aria-pressed': t.b.includes(b), onclick: () => { t.b = (t.b.includes(b) ? t.b.filter(x => x !== b) : [...t.b, b]).sort((a, c) => a - c); re(); } }, n)))),
+        h('div.set', {}, h('b', {}, 'Times through'), h('div.seg', {}, [1, 2, 3, 4, 6, 12].map(x => h('button', { 'aria-pressed': t.x === x, onclick: () => { t.x = x; re(); } }, String(x))))))),
+      d.tracks.length < 6 && h('button.btn.q.wide', { style: 'margin-bottom:16px', onclick: () => { d.tracks.push({ b: [], x: 1 }); re(); } }, 'Add another part'),
+      h('div.panel', { style: 'padding:14px 16px' }, good ? [h('b', {}, `About ${avg} minutes a day`), h('br'), 'Day 1: ' + (refs(items.filter(i => i.d === 1)) || 'rest day')] : 'Every part needs at least one book.'),
+      h('button.btn.wide', { onclick: () => { if (!good) return toast('Every part needs at least one book'); const id = d.id || 'c' + Date.now().toString(36); put('p:' + id, { name: d.name.trim() || 'My plan', days: d.days, tracks: d.tracks.map(({ b, x }) => ({ b, x })) }); if (!d.id) put('s:start:' + id, today()); put('s:plan', id); planCache = {}; draft = null; go('today'); toast('Plan started'); } }, d.id ? 'Save plan' : 'Save and start today'),
+      d.id && h('button.btn.q.wide', { style: 'margin-top:10px', onclick: () => { put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set'); toast('Plan removed. Back to M’Cheyne'); } }, 'Delete this plan')];
+  }
+};
+const readOpts = pick => [
+  h('div.set', {}, h('label', { for: 'fs' }, 'Text size'), h('input', { id: 'fs', type: 'range', min: 16, max: 32, step: 1, value: cfg('size'), oninput: e => document.documentElement.style.setProperty('--fs', e.target.value + 'px'), onchange: e => put('s:size', +e.target.value) })),
+  pick('face', 'Typeface', [['serif', 'Old-style'], ['sans', 'Plain']]),
+  pick('red', 'Words of Christ in red', [['on', 'On'], ['off', 'Off']]),
+  pick('layout', 'Verses', [['lines', 'One per line'], ['para', 'Paragraphs']])];
+function apply() {
+  const r = document.documentElement; r.dataset.look = cfg('look');
+  const a = cfg('accent'); if (a) { r.style.setProperty('--acc', a); r.style.setProperty('--acct', '#fff'); } else { r.style.removeProperty('--acc'); r.style.removeProperty('--acct'); }
+  r.style.setProperty('--fs', cfg('size') + 'px'); r.style.setProperty('--read', cfg('face') === 'sans' ? 'system-ui,sans-serif' : "'EB Garamond',Georgia,serif");
+  if (!window.claude) document.title = cfg('name');
+  $('txt')?.classList.toggle('nored', cfg('red') === 'off'); $('txt')?.classList.toggle('para', cfg('layout') === 'para');
+}
+function paint(soft) {
+  if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk)$/.test(document.activeElement.id)) return;
+  const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
+  $('main').replaceChildren(...view.flat(9).filter(Boolean));
+  $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
+  const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), show = tab === 'shelf' && !sub;
+  $('strip').hidden = !show;
+  if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${list.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
+}
+
+// ---------- reader ----------
+const books = {};
+const book = b => books[b] ||= fetch('kjv/' + b + '.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(e => { delete books[b]; throw e; });
+const plain = t => t.replace(/[¶{}\[\]]/g, '');
+function rich(t) {                // {words of Christ} [words the translators added]
+  const root = h('span'), st = [root];
+  for (const p of t.replace('¶', '').split(/([{}\[\]])/)) {
+    if (p === '{' || p === '[') { const e = h(p === '{' ? 'q' : 'i'); st[st.length - 1].append(e); st.push(e); }
+    else if (p === '}' || p === ']') st.length > 1 && st.pop(); else if (p) st[st.length - 1].append(p);
+  }
+  return [...root.childNodes];
+}
+let R = null, sel = null, opts = false;
+async function openReader(i, list, at) {
+  say.stop();
+  if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
+  R = { i, list }; sel = null; opts = false;
+  const box = $('reader'); box.hidden = false; document.body.style.overflow = 'hidden';
+  box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: closeReader }, ic('back')), h('h2', {}, ref(i)), h('button', { 'aria-label': 'Text options', onclick: () => { opts = !opts; drawOpts(); } }, ic('aa')), h('button', { id: 'pl', 'aria-label': 'Read aloud', onclick: () => say.toggle() }, ic('play'))), h('div.opts', { id: 'ro', hidden: true }), h('div', { id: 'txt' }, 'Opening…'), h('div.rb', { id: 'rb' }));
+  box.scrollTop = 0; apply(); bar();
+  const me = R; let d;
+  try { d = await book(i.b); } catch { if (me === R) $('txt').replaceChildren(h('p', {}, 'This chapter could not load. Check your connection.'), h('button.btn', { onclick: () => openReader(i.k ? i.item : { b: i.b, c: i.c }, list) }, 'Try again')); return; }
+  if (me !== R) return;
+  const ch = d.c[i.c - 1], s = i.s || 1, e = i.e || ch.length; R.ch = ch; R.s = s; R.e = e;
+  $('txt').replaceChildren(h('h3', {}, ref(i)), s === 1 && d.t?.[i.c] ? h('p.pt', {}, d.t[i.c]) : '', ...ch.slice(s - 1, e).flatMap((t, x) => { const v = s + x; return [x && t[0] === '¶' ? h('span.br') : '', h('span.v', { id: 'v' + v, onclick: () => { sel = sel === v ? null : v; mark(); bar(); } }, h('sup', {}, String(v)), rich(t))]; }));
+  mark(); if (at) { $('v' + at)?.scrollIntoView({ block: 'center' }); }
+  const nx = nextItem(); if (nx) book(nx.b).catch(() => {});
+}
+const nextItem = () => R?.list?.find(x => !done(x) && x.k !== R.i.item?.k);
+const mark = () => document.querySelectorAll('#txt .v').forEach(e => { const v = +e.id.slice(1), c = get(`h:${R.i.b}.${R.i.c}.${v}`, 0); e.className = 'v' + (c ? ' h' + c : '') + (v === sel ? ' on' : '') + (v === say.v ? ' say' : ''); });
+function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); document.body.style.overflow = ''; paint(true); }
+function drawOpts() {
+  $('ro').hidden = !opts; if (!opts) return;
+  const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); drawOpts(); } }, t))));
+  $('ro').replaceChildren(...readOpts(pick)); $('reader').scrollTop = 0;
+}
+function bar() {
+  const { i } = R, it = i.item, k = v => `h:${i.b}.${i.c}.${v}`;
+  if (sel) return $('rb').replaceChildren(h('div', {}, [1, 2, 3, 4].map(c => h('button.dot.h' + c, { 'aria-label': ['Yellow', 'Green', 'Blue', 'Pink'][c - 1] + ' highlight', onclick: () => { put(k(sel), get(k(sel), 0) === c ? null : c); sel = null; mark(); bar(); } })),
+    h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.start(v); } }, 'Listen')));
+  const nx = nextItem(), on = it && done(it);
+  const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
+  $('rb').replaceChildren(h('div', {}, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
+    it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
+    !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next'))));
+}
+
+// ---------- read aloud, with the device's own voice ----------
+const say = {
+  v: 0, id: 0, on: false, at: 0,
+  icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play')); b.setAttribute('aria-label', this.on ? 'Pause' : 'Read aloud'); } },
+  stop() { this.id++; this.on = false; this.v = 0; this.at = 0; window.speechSynthesis?.cancel(); this.icon(); },
+  toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.start(this.at || R?.s || 1); },
+  start(v) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return toast('This view cannot read aloud');
+    if (!R?.ch) return; this.stop(); this.on = true; this.icon(); this.line(v, ++this.id);
+    const id = this.id; this.heard = false; setTimeout(() => { if (id === this.id && !this.heard) { this.stop(); toast('No sound here. Try opening the app in Safari'); } }, 5000);
+  },
+  line(v, id) {
+    if (id !== this.id || !R) return;
+    if (v > R.e) return this.end();
+    this.v = v; mark(); const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 130)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    const u = this.u = new SpeechSynthesisUtterance(plain(R.ch[v - 1])), vo = speechSynthesis.getVoices().find(x => x.voiceURI === cfg('voice'));
+    if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = 'en-US';
+    u.rate = cfg('rate'); u.onstart = () => this.heard = true; u.onend = () => this.line(v + 1, id); u.onerror = () => { if (id === this.id) { this.stop(); mark(); toast('Reading aloud stopped'); } };
+    speechSynthesis.speak(u);
+  },
+  async end() {
+    this.stop(); mark(); if (cfg('auto') !== 'on' || !R) return;
+    if (R.i.item && R.list) { tick(R.i.item, true); const nx = nextItem(); if (nx) { await openReader(nx, R.list); this.start(R?.s || 1); } else { closeReader(); toast('All done for today'); } } else bar();
+  }
+};
+
+// ---------- start ----------
+apply();
+const h0 = window.claude?.hot?.data; if (h0?.tab) { tab = h0.tab; draft = h0.draft || null; if (draft) sub = { builder: 1 }; }
+window.claude?.hot?.snapshot?.(() => ({ tab, draft }));
+paint(); if (tab === 'days' && !calView) $('now')?.scrollIntoView({ block: 'center' });
+connect().catch(() => {});
+let seenDay = today();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else push(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && R) { e.preventDefault(); closeReader(); } });
+if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}

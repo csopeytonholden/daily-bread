@@ -11,3 +11,5 @@ It follows M'Cheyne's one-year calendar, or a plan you build yourself.
 Reading progress is stored only on each person's own device.
 
 KJV text: [open-bibles](https://github.com/seven1m/open-bibles). Calendar data: [And Bible](https://github.com/AndBible/and-bible).
+
+The three recorded voices are AI voices made with [Kokoro](https://github.com/hexgrad/kokoro) (Apache 2.0). The recordings are on the `audio` branch; `recorder/` makes them. To record anything missing, change the number in `recorder/run.txt`.

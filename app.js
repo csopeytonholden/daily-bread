@@ -326,7 +326,7 @@ const rec = {                      // recorded chapters: fetched once, the last 
   async get(who, b, c) {
     const base = `${AUDIO}${who}/${b}/${c}`, box = window.caches ? await caches.open('db-audio').catch(() => null) : null;
     const one = async u => { const hit = box && await box.match(u); if (hit) return hit; const res = await fetch(u); if (!res.ok) throw res.status; if (box) await box.put(u, res.clone()).catch(() => {}); return res; };
-    const [a, t] = await Promise.all([one(base + '.mp3'), one(base + '.json')]), out = { blob: await a.blob(), t: await t.json() };
+    const [a, t] = await Promise.all([one(base + '.mp3'), one(base + '.json')]), out = { blob: new Blob([await a.arrayBuffer()], { type: 'audio/mpeg' }), t: await t.json() };   // phones need the type spelled out
     if (box) box.keys().then(k => k.slice(0, Math.max(0, k.length - 120)).forEach(x => box.delete(x))).catch(() => {});
     return out;
   },

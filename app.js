@@ -30,6 +30,9 @@ const fmt = (iso, o = { weekday: 'long', month: 'long', day: 'numeric' }) => dt(
 const KEY = 'daily-bread-v1';
 let S = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+// A new reader starts today. Copies from before this rule all began on January 1, 2027, so keep that date for them.
+// The tiny times (1, 2, 3) let a start date chosen in Settings or pasted in a progress code win.
+if (!window.claude && !S['s:start:mch']) { S['s:start:mch'] = Object.keys(S).length ? ['2027-01-01', 3] : [today(), 1]; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
 const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', red: 'on', layout: 'lines', label: 'both', rate: 1, voice: '', auto: 'on' };
 const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
 const cfg = k => get('s:' + k, DEF[k]);
@@ -217,7 +220,7 @@ const V = {
         sure('Mark read up to yesterday', 'Tap again to mark them all', () => p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); })),
         sure('Mark all unread', 'Tap again to clear this plan', () => p.items.forEach(i => { if (done(i)) put(i.k, null); })),
         sure('Start over from today', 'Tap again to restart', () => { p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
-      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
+      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); m['s:start:mch'] ||= ['2027-01-01', 2]; merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
   },
   hl() {
     const l = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).map(k => k.slice(2).split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);

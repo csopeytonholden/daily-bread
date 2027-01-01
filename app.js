@@ -220,7 +220,7 @@ const V = {
         sure('Mark read up to yesterday', 'Tap again to mark them all', () => p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); })),
         sure('Mark all unread', 'Tap again to clear this plan', () => p.items.forEach(i => { if (done(i)) put(i.k, null); })),
         sure('Start over from today', 'Tap again to restart', () => { p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
-      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); m['s:start:mch'] ||= ['2027-01-01', 2]; merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
+      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); m['s:start:mch'] ||= ['2027-01-01', 2]; if (S['s:start:mch']?.[1] === 1) delete S['s:start:mch']; merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
   },
   hl() {
     const l = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).map(k => k.slice(2).split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
@@ -307,37 +307,79 @@ function bar() {
   if (sel) return $('rb').replaceChildren(h('div', {}, [1, 2, 3, 4].map(c => h('button.dot.h' + c, { 'aria-label': ['Yellow', 'Green', 'Blue', 'Pink'][c - 1] + ' highlight', onclick: () => { put(k(sel), get(k(sel), 0) === c ? null : c); sel = null; mark(); bar(); } })),
     h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.start(v); } }, 'Listen')));
   const nx = nextItem(), on = it && done(it);
+  const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:32px;text-decoration:underline', onclick: () => help() }, 'Reading aloud. No sound?');
   const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
-  $('rb').replaceChildren(h('div', {}, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
+  $('rb').replaceChildren(h('div', {}, ns, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
     it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
     !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next'))));
 }
 
 // ---------- read aloud, with the device's own voice ----------
+// Phones differ a lot here, so this code: never clears the voice unless it is really talking (Safari can lose the
+// next words), always names a voice, speaks in short pieces, tries again, and moves on even if a phone never says "done".
 const say = {
-  v: 0, id: 0, on: false, at: 0,
+  v: 0, id: 0, on: false, at: 0, tries: 0,
   icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play')); b.setAttribute('aria-label', this.on ? 'Pause' : 'Read aloud'); } },
-  stop() { this.id++; this.on = false; this.v = 0; this.at = 0; window.speechSynthesis?.cancel(); this.icon(); },
+  quiet() { clearInterval(this.watch); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
+  stop() { this.id++; const was = this.on; this.on = false; this.v = 0; this.at = 0; const cut = this.quiet(); this.icon(); if (was && R) bar(); return cut; },
   toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.start(this.at || R?.s || 1); },
+  voice() {
+    const l = speechSynthesis.getVoices(), en = l.filter(x => /^en/i.test(x.lang)), us = en.filter(x => /^en[-_]US/i.test(x.lang));
+    return l.find(x => x.voiceURI === cfg('voice')) || us.find(x => x.default) || us.find(x => x.localService) || us[0] || en.find(x => x.localService) || en[0] || null;
+  },
   start(v) {
-    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return toast('This view cannot read aloud');
-    if (!R?.ch) return; this.stop(); this.on = true; this.icon(); this.line(v, ++this.id);
-    const id = this.id; this.heard = false; setTimeout(() => { if (id === this.id && !this.heard) { this.stop(); toast('No sound here. Try opening the app in Safari'); } }, 5000);
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return help();
+    if (!R?.ch) return;
+    const cut = this.stop(), id = ++this.id; this.on = true; this.tries = 0; this.icon(); bar(); hideHelp();
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    const go = () => this.line(v, id);
+    if (cut) setTimeout(go, 250); else go();       // the first words must start straight from the tap on iPhones
   },
   line(v, id) {
     if (id !== this.id || !R) return;
     if (v > R.e) return this.end();
-    this.v = v; mark(); const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 130)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
-    const u = this.u = new SpeechSynthesisUtterance(plain(R.ch[v - 1])), vo = speechSynthesis.getVoices().find(x => x.voiceURI === cfg('voice'));
-    if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = 'en-US';
-    u.rate = cfg('rate'); u.onstart = () => this.heard = true; u.onend = () => this.line(v + 1, id); u.onerror = () => { if (id === this.id) { this.stop(); mark(); toast('Reading aloud stopped'); } };
-    speechSynthesis.speak(u);
+    this.v = v; mark(); const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 150)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    const parts = plain(R.ch[v - 1]).match(/.{1,170}(?:[,.;:?!](?=\s)|\s|$)/g)?.map(x => x.trim()).filter(Boolean) || [];
+    this.piece(parts, 0, v, id);
+  },
+  piece(parts, n, v, id) {
+    if (id !== this.id || !R) return;
+    if (n >= parts.length) return this.line(v + 1, id);
+    clearInterval(this.watch);
+    const s = speechSynthesis, u = this.u = new SpeechSynthesisUtterance(parts[n]), vo = this.tries < 2 ? this.voice() : null;
+    if (vo) { u.voice = vo; u.lang = vo.lang.replace('_', '-'); } else u.lang = 'en-US';
+    u.rate = cfg('rate');
+    let begun = false, over = false, idle = 0; const t0 = Date.now();
+    const next = () => { if (over || id !== this.id) return; over = true; clearInterval(this.watch); this.piece(parts, n + 1, v, id); };
+    const again = () => {
+      if (over || id !== this.id) return; over = true; clearInterval(this.watch);
+      if (++this.tries > 3) { this.stop(); this.at = v; mark(); return help(); }
+      this.quiet(); setTimeout(() => this.piece(parts, n, v, id), 300);
+    };
+    u.onstart = () => { begun = true; this.tries = 0; }; u.onend = () => begun || Date.now() - t0 > 300 ? next() : again(); u.onerror = again;
+    this.watch = setInterval(() => {
+      if (s.speaking && !s.pending) { begun = true; idle = 0; return; }
+      idle++;
+      if (begun && !s.speaking && !s.pending && idle >= 5) next();   // finished, but the phone never said so
+      else if (!begun && idle >= 40) again();                         // four seconds with nothing spoken
+    }, 100);
+    s.resume?.(); s.speak(u);
   },
   async end() {
     this.stop(); mark(); if (cfg('auto') !== 'on' || !R) return;
     if (R.i.item && R.list) { tick(R.i.item, true); const nx = nextItem(); if (nx) { await openReader(nx, R.list); this.start(R?.s || 1); } else { closeReader(); toast('All done for today'); } } else bar();
   }
 };
+const hideHelp = () => $('hp')?.remove();
+function help() {
+  hideHelp(); if (!R) return;
+  const ua = navigator.userAgent, apple = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1), inside = /FBAN|FBAV|Instagram|Snapchat|TikTok|; wv\)/i.test(ua);
+  const tips = [inside && `You are inside another app’s browser. Open the link in ${apple ? 'Safari' : 'Chrome'} instead.`,
+    ...(apple ? ['Turn off Silent Mode, with the switch or Action button on the side or in Control Center.', 'Turn the volume up while it is reading.', 'Disconnect Bluetooth, in case the sound is going to a car or headphones.', 'Close the app fully, open it again and press play.']
+      : ['Turn up the media volume while it is reading.', 'In the Play Store, install or update “Speech Recognition & Synthesis” from Google.', 'Open this app in Chrome.', 'Close the app fully, open it again and press play.'])].filter(Boolean);
+  $('txt').before(h('div.opts', { id: 'hp' }, h('div.set', { style: 'padding-bottom:16px' }, h('h3', { style: 'font-size:26px' }, 'No sound?'), h('ol', { style: 'padding-left:22px' }, tips.map(t => h('li', { style: 'margin-bottom:6px' }, t))), h('div', { style: 'display:flex;gap:8px' }, window.speechSynthesis && h('button.btn', { onclick: () => say.start(say.at || R.s || 1) }, 'Try again'), h('button.btn.q', { onclick: hideHelp }, 'Close')))));
+  $('reader').scrollTop = 0;
+}
 
 // ---------- start ----------
 apply();
@@ -345,8 +387,15 @@ const h0 = window.claude?.hot?.data; if (h0?.tab) { tab = h0.tab; draft = h0.dra
 window.claude?.hot?.snapshot?.(() => ({ tab, draft }));
 paint(); if (tab === 'days' && !calView) $('now')?.scrollIntoView({ block: 'center' });
 connect().catch(() => {});
+try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch {}
 let seenDay = today();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else push(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && R) { e.preventDefault(); closeReader(); } });
-if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates: look for a new version on opening and on coming back to the app, then switch to it unless someone is reading.
+if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) {
+  const sw = navigator.serviceWorker, had = !!sw.controller; let fresh = false;
+  const swap = () => { if (fresh && !R && !draft && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { fresh = false; location.reload(); } };
+  sw.addEventListener('controllerchange', () => { if (had) { fresh = true; swap(); } });
+  sw.register('sw.js', { updateViaCache: 'none' }).then(reg => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { swap(); reg.update().catch(() => {}); } })).catch(() => {});
+}
 }

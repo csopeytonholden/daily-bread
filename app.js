@@ -33,7 +33,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
 // A new reader starts today. Copies from before this rule all began on January 1, 2027, so keep that date for them.
 // The tiny times (1, 2, 3) let a start date chosen in Settings or pasted in a progress code win.
 if (!window.claude && !S['s:start:mch']) { S['s:start:mch'] = Object.keys(S).length ? ['2027-01-01', 3] : [today(), 1]; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
-const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', red: 'on', layout: 'lines', label: 'both', rate: 1, voice: '', auto: 'on' };
+const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', red: 'on', layout: 'lines', label: 'both', rate: 1, reader: 'hannah', voice: '', auto: 'on' };
 const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
 const cfg = k => get('s:' + k, DEF[k]);
 const put = (k, v) => { S[k] = [v, Date.now()]; dirty(k); };
@@ -212,7 +212,7 @@ const V = {
         pick('label', 'Day titles', [['both', 'Day and date'], ['day', 'Day only'], ['date', 'Date only']])),
       h('h2.sect', {}, 'Reading'), h('div.panel', {}, readOpts(pick),
         h('div.set', {}, h('label', { for: 'rate' }, 'Read-aloud speed'), h('input', { id: 'rate', type: 'range', min: .7, max: 1.5, step: .1, value: cfg('rate'), onchange: e => put('s:rate', +e.target.value) })),
-        voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Read-aloud voice'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
+        voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Phone voice, when used'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
         pick('auto', 'After a chapter is read aloud', [['on', 'Tick it and keep going'], ['off', 'Stop']]),
         h('div.set', {}, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
       h('h2.sect', {}, 'Progress'), h('div.panel', { style: 'padding-top:16px' },
@@ -248,7 +248,8 @@ const readOpts = pick => [
   h('div.set', {}, h('label', { for: 'fs' }, 'Text size'), h('input', { id: 'fs', type: 'range', min: 16, max: 32, step: 1, value: cfg('size'), oninput: e => document.documentElement.style.setProperty('--fs', e.target.value + 'px'), onchange: e => put('s:size', +e.target.value) })),
   pick('face', 'Typeface', [['serif', 'Old-style'], ['sans', 'Plain']]),
   pick('red', 'Words of Christ in red', [['on', 'On'], ['off', 'Off']]),
-  pick('layout', 'Verses', [['lines', 'One per line'], ['para', 'Paragraphs']])];
+  pick('layout', 'Verses', [['lines', 'One per line'], ['para', 'Paragraphs']]),
+  pick('reader', 'Who reads aloud', READERS)];
 function apply() {
   const r = document.documentElement; r.dataset.look = cfg('look');
   const a = cfg('accent'); if (a) { r.style.setProperty('--acc', a); r.style.setProperty('--acct', '#fff'); } else { r.style.removeProperty('--acc'); r.style.removeProperty('--acct'); }
@@ -299,7 +300,7 @@ const mark = () => document.querySelectorAll('#txt .v').forEach(e => { const v =
 function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); document.body.style.overflow = ''; paint(true); }
 function drawOpts() {
   $('ro').hidden = !opts; if (!opts) return;
-  const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); drawOpts(); } }, t))));
+  const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); if (k === 'reader' && say.on) say.start(say.v); drawOpts(); } }, t))));
   $('ro').replaceChildren(...readOpts(pick)); $('reader').scrollTop = 0;
 }
 function bar() {
@@ -317,10 +318,26 @@ function bar() {
 // ---------- read aloud, with the device's own voice ----------
 // Phones differ a lot here, so this code: never clears the voice unless it is really talking (Safari can lose the
 // next words), always names a voice, speaks in short pieces, tries again, and moves on even if a phone never says "done".
+const READERS = [['hannah', 'Hannah'], ['samuel', 'Samuel'], ['elijah', 'Elijah'], ['phone', 'My phone’s voice']];
+const AUDIO = 'https://raw.githubusercontent.com/csopeytonholden/daily-bread/audio/';
+const HUSH = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+const rec = {                      // recorded chapters: fetched once, the last 60 are kept on the device for offline
+  el: null, url: null, soon: {},
+  async get(who, b, c) {
+    const base = `${AUDIO}${who}/${b}/${c}`, box = window.caches ? await caches.open('db-audio').catch(() => null) : null;
+    const one = async u => { const hit = box && await box.match(u); if (hit) return hit; const res = await fetch(u); if (!res.ok) throw res.status; if (box) await box.put(u, res.clone()).catch(() => {}); return res; };
+    const [a, t] = await Promise.all([one(base + '.mp3'), one(base + '.json')]), out = { blob: await a.blob(), t: await t.json() };
+    if (box) box.keys().then(k => k.slice(0, Math.max(0, k.length - 120)).forEach(x => box.delete(x))).catch(() => {});
+    return out;
+  },
+  load(who, b, c) { const k = `${who}.${b}.${c}`; return this.soon[k] ||= this.get(who, b, c).finally(() => setTimeout(() => delete this.soon[k], 0)); },
+  ready() { const a = this.el ||= new Audio(); a.onended = a.ontimeupdate = a.onerror = a.onpause = null; a.src = HUSH; a.play().catch(() => {}); return a; },  // unlocks sound inside the tap
+  hush() { if (this.el) { this.el.onended = this.el.ontimeupdate = this.el.onerror = this.el.onpause = null; this.el.pause(); } if (this.url) { URL.revokeObjectURL(this.url); this.url = null; } }
+};
 const say = {
   v: 0, id: 0, on: false, at: 0, tries: 0,
   icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play')); b.setAttribute('aria-label', this.on ? 'Pause' : 'Read aloud'); } },
-  quiet() { clearInterval(this.watch); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
+  quiet() { clearInterval(this.watch); rec.hush(); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
   stop() { this.id++; const was = this.on; this.on = false; this.v = 0; this.at = 0; const cut = this.quiet(); this.icon(); if (was && R) bar(); return cut; },
   toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.start(this.at || R?.s || 1); },
   voice() {
@@ -328,6 +345,32 @@ const say = {
     return l.find(x => x.voiceURI === cfg('voice')) || us.find(x => x.default) || us.find(x => x.localService) || us[0] || en.find(x => x.localService) || en[0] || null;
   },
   start(v) {
+    if (!R?.ch) return;
+    if (cfg('reader') !== 'phone') return this.recorded(v);
+    this.phone(v);
+  },
+  async recorded(v) {
+    this.stop(); const id = ++this.id, me = R, { b, c } = R.i, who = cfg('reader'); this.on = true; this.v = v; this.icon(); bar(); hideHelp(); mark();
+    const a = rec.ready(); let d;
+    try { d = await rec.load(who, b, c); } catch (e) { if (id !== this.id || me !== R) return; this.stop(); toast(e === 404 ? 'Not recorded yet. Using your phone’s voice' : 'No internet. Using your phone’s voice'); return this.phone(v); }
+    if (id !== this.id || me !== R) return;
+    const at = d.t.v, last = R.e < at.length ? at[R.e] : Infinity;
+    rec.url = URL.createObjectURL(d.blob); a.src = rec.url; a.preservesPitch = true;
+    a.onloadedmetadata = () => { if (id !== this.id) return; a.playbackRate = cfg('rate'); if (v > 1) a.currentTime = Math.max(0, at[v - 1] - .15); };
+    a.ontimeupdate = () => {
+      if (id !== this.id) return; if (a.currentTime >= last - .2) return this.end();
+      let n = at.findIndex(x => x > a.currentTime + .1); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(R.s, Math.min(R.e, n));
+      if (n !== this.v) { this.v = n; mark(); this.follow(n); }
+    };
+    a.onended = () => id === this.id && this.end();
+    a.onerror = () => { if (id === this.id) { this.stop(); this.phone(v); } };
+    a.onpause = () => { if (id === this.id && !a.ended) { const w = this.v; this.stop(); this.at = w; mark(); } };   // a call or headphones pulled out
+    try { navigator.mediaSession.metadata = new MediaMetadata({ title: ref(R.i), artist: cfg('name'), artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); navigator.mediaSession.setActionHandler('pause', () => this.on && this.toggle()); navigator.mediaSession.setActionHandler('play', () => !this.on && R && this.toggle()); } catch {}
+    a.play().catch(() => { if (id === this.id) { this.stop(); this.at = v; mark(); toast('Tap play once more'); } });
+    const nx = nextItem(); if (nx) rec.load(who, nx.b, nx.c).catch(() => {});      // have the next chapter waiting
+  },
+  follow(v) { const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 150)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); },
+  phone(v) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return help();
     if (!R?.ch) return;
     const cut = this.stop(), id = ++this.id; this.on = true; this.tries = 0; this.icon(); bar(); hideHelp();
@@ -338,7 +381,7 @@ const say = {
   line(v, id) {
     if (id !== this.id || !R) return;
     if (v > R.e) return this.end();
-    this.v = v; mark(); const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 150)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    this.v = v; mark(); this.follow(v);
     const parts = plain(R.ch[v - 1]).match(/.{1,170}(?:[,.;:?!](?=\s)|\s|$)/g)?.map(x => x.trim()).filter(Boolean) || [];
     this.piece(parts, 0, v, id);
   },

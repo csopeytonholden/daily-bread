@@ -306,13 +306,14 @@ function drawOpts() {
 function bar() {
   const { i } = R, it = i.item, k = v => `h:${i.b}.${i.c}.${v}`;
   if (sel) return $('rb').replaceChildren(h('div', {}, [1, 2, 3, 4].map(c => h('button.dot.h' + c, { 'aria-label': ['Yellow', 'Green', 'Blue', 'Pink'][c - 1] + ' highlight', onclick: () => { put(k(sel), get(k(sel), 0) === c ? null : c); sel = null; mark(); bar(); } })),
-    h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.start(v); } }, 'Listen')));
+    h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.ask(v); } }, 'Listen')));
   const nx = nextItem(), on = it && done(it);
-  const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:32px;text-decoration:underline', onclick: () => help() }, 'Reading aloud. No sound?');
+  const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:30px;text-decoration:underline', onclick: () => help() }, 'No sound?'),
+    who = say.on && h('button.btn.q', { style: 'flex:1 0 100%;min-height:42px;padding:4px 14px', onclick: () => chooser(say.v) }, (say.via === 'phone' ? 'Phone voice' : READERS.find(x => x[0] === cfg('reader'))[1]) + ' is reading. Change voice');
   const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
-  $('rb').replaceChildren(h('div', {}, ns, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
+  $('rb').replaceChildren(h('div', {}, who, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
     it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
-    !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next'))));
+    !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')), ns));
 }
 
 // ---------- read aloud, with the device's own voice ----------
@@ -339,7 +340,8 @@ const say = {
   icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play')); b.setAttribute('aria-label', this.on ? 'Pause' : 'Read aloud'); } },
   quiet() { clearInterval(this.watch); rec.hush(); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
   stop() { this.id++; const was = this.on; this.on = false; this.v = 0; this.at = 0; const cut = this.quiet(); this.icon(); if (was && R) bar(); return cut; },
-  toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.start(this.at || R?.s || 1); },
+  toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.ask(this.at || R?.s || 1); },
+  ask(v) { if (S['s:reader']?.[0]) this.start(v); else chooser(v); },          // the first play asks who should read; after that it just plays
   voice() {
     const l = speechSynthesis.getVoices(), en = l.filter(x => /^en/i.test(x.lang)), us = en.filter(x => /^en[-_]US/i.test(x.lang));
     return l.find(x => x.voiceURI === cfg('voice')) || us.find(x => x.default) || us.find(x => x.localService) || us[0] || en.find(x => x.localService) || en[0] || null;
@@ -350,7 +352,7 @@ const say = {
     this.phone(v);
   },
   async recorded(v) {
-    this.stop(); const id = ++this.id, me = R, { b, c } = R.i, who = cfg('reader'); this.on = true; this.v = v; this.icon(); bar(); hideHelp(); mark();
+    this.stop(); const id = ++this.id, me = R, { b, c } = R.i, who = cfg('reader'); this.on = true; this.via = who; this.v = v; this.icon(); bar(); hideHelp(); mark();
     const a = rec.ready(); let d;
     try { d = await rec.load(who, b, c); } catch (e) { if (id !== this.id || me !== R) return; this.stop(); toast(e === 404 ? 'Not recorded yet. Using your phone’s voice' : 'No internet. Using your phone’s voice'); return this.phone(v); }
     if (id !== this.id || me !== R) return;
@@ -373,7 +375,7 @@ const say = {
   phone(v) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return help();
     if (!R?.ch) return;
-    const cut = this.stop(), id = ++this.id; this.on = true; this.tries = 0; this.icon(); bar(); hideHelp();
+    const cut = this.stop(), id = ++this.id; this.on = true; this.via = 'phone'; this.tries = 0; this.icon(); bar(); hideHelp();
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
     const go = () => this.line(v, id);
     if (cut) setTimeout(go, 250); else go();       // the first words must start straight from the tap on iPhones
@@ -413,6 +415,13 @@ const say = {
     if (R.i.item && R.list) { tick(R.i.item, true); const nx = nextItem(); if (nx) { await openReader(nx, R.list); this.start(R?.s || 1); } else { closeReader(); toast('All done for today'); } } else bar();
   }
 };
+function chooser(v) {
+  if (!R) return;
+  const about = { hannah: 'Very soft and slow', samuel: 'Easygoing and steady', elijah: 'Deeper', phone: 'Works with no internet' }, now = S['s:reader']?.[0];
+  $('rb').replaceChildren(h('div', { id: 'ch', role: 'group', 'aria-label': 'Who should read?' }, h('h3', { style: 'flex:1 0 60%;font-size:25px' }, 'Who should read?'), h('button.btn.q', { style: 'flex:none', onclick: bar }, 'Close'),
+    READERS.map(([k, n]) => h('button.btn' + (k === now ? '' : '.q'), { 'aria-pressed': k === now, style: 'flex:1 0 40%;flex-direction:column;min-height:62px;line-height:1.2', onclick: () => { put('s:reader', k); say.start(v); } }, n, h('small', { style: 'font-weight:400;font-size:14px' }, about[k]))),
+    h('p.note', { style: 'flex:1 0 100%;margin:0;text-align:center' }, 'Your choice is saved for next time')));
+}
 const hideHelp = () => $('hp')?.remove();
 function help() {
   hideHelp(); if (!R) return;

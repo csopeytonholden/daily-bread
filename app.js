@@ -336,7 +336,8 @@ function drawBar() {
   const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
   $('rb').replaceChildren(h('div', {}, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
     it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
-    !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')), ns));
+    !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')),
+    h('button.btn.q', { id: 'pl2', style: 'flex:none;width:62px;padding:0;color:var(--acc)', 'aria-label': say.on ? 'Pause' : 'Listen', onclick: () => say.toggle() }, ic(say.on ? 'pause' : 'play')), ns));   // the same as the button at the top, within thumb's reach
 }
 
 // ---------- swipes: right goes back, left reads from the first whole verse on the screen ----------

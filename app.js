@@ -378,18 +378,19 @@ let R = null, sel = null, opts = false;
 async function openReader(i, list, at) {
   say.stop(); rec.prime();
   if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
-  R = { i, list }; sel = null; opts = false;
+  R = { i, list, heard: new Set() }; sel = null; opts = false;
   const box = $('reader'); box.hidden = false;
   box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: () => opts ? showOpts(false) : closeReader() }, ic('back')), h('h2', {}, ref(i)),
-    h('button.lab', { id: 'aa', 'aria-expanded': false, onclick: () => showOpts(!opts) }, ic('aa'), 'Options'), h('button.lab', { id: 'pl', onclick: () => say.toggle() }, ic('play'), 'Listen')),
-    h('div', { id: 'txt' }, 'Opening…'), h('div.rb', { id: 'rb' }), h('div', { id: 'shade', hidden: true, onclick: () => showOpts(false) }), h('div', { id: 'ro', role: 'dialog', 'aria-label': 'Reading options', hidden: true }));
+    h('button.lab', { id: 'aa', 'aria-expanded': false, onclick: () => showOpts(!opts) }, ic('aa'), 'Options'), h('button.lab', { id: 'pl', disabled: true, onclick: () => say.toggle() }, ic('play'), 'Listen')),
+    h('div', { id: 'txt', 'aria-busy': true }, 'Opening…'), h('div.rb', { id: 'rb' }), h('div', { id: 'shade', hidden: true, onclick: () => showOpts(false) }), h('div', { id: 'ro', role: 'dialog', 'aria-label': 'Reading options', hidden: true }));
   box.onscroll = () => dock();
   box.scrollTop = 0; apply(); bar();
   const me = R; let d;
-  try { d = await book(i.b); } catch { if (me === R) $('txt').replaceChildren(h('p', {}, 'This chapter could not load. Check your connection.'), h('button.btn', { onclick: () => openReader(i.k ? i.item : { b: i.b, c: i.c }, list) }, 'Try again')); return; }
+  try { d = await book(i.b); } catch { if (me === R) $('txt').setAttribute('aria-busy', false), $('txt').replaceChildren(h('p', { role: 'alert' }, 'This chapter could not load. Check your connection.'), h('button.btn', { onclick: () => openReader(i.k ? i.item : { b: i.b, c: i.c }, list) }, 'Try again')); return; }
   if (me !== R) return;
   const ch = d.c[i.c - 1], s = i.s || 1, e = i.e || ch.length; R.ch = ch; R.s = s; R.e = e;
   $('txt').replaceChildren(h('h3', {}, ref(i)), s === 1 && d.t?.[i.c] ? h('p.pt', {}, d.t[i.c]) : '', ...ch.slice(s - 1, e).flatMap((t, x) => { const v = s + x; return [x && t[0] === '¶' ? h('span.br') : '', h('span.v', { id: 'v' + v, onclick: () => { sel = sel === v ? null : v; mark(); bar(); } }, h('sup', {}, String(v)), rich(t))]; }));
+  $('txt').setAttribute('aria-busy', false); $('pl').disabled = false; bar();      // nothing can be ticked or played before the words are here
   mark(); if (at) { $('v' + at)?.scrollIntoView({ block: 'center' }); }
   swipeTips();
   const nx = nextItem(); if (nx) book(nx.b).catch(() => {});
@@ -428,9 +429,9 @@ function drawBar() {
   const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:30px;text-decoration:underline', onclick: () => help() }, 'No sound?');
   const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
   $('rb').replaceChildren(h('div', {}, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
-    it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
+    it ? h('button.btn' + (on ? '.q' : ''), { disabled: !R.ch, onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
     !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')),
-    h('button.btn.q', { id: 'pl2', style: 'flex:none;width:62px;padding:0;color:var(--acc)', 'aria-label': say.on ? 'Pause' : 'Listen', onclick: () => say.toggle() }, ic(say.on ? 'pause' : 'play')), ns));   // the same as the button at the top, within thumb's reach
+    h('button.btn.q', { id: 'pl2', disabled: !R.ch, style: 'flex:none;width:62px;padding:0;color:var(--acc)', 'aria-label': say.on ? 'Pause' : 'Listen', onclick: () => say.toggle() }, ic(say.on ? 'pause' : 'play')), ns));   // the same as the button at the top, within thumb's reach
 }
 
 // ---------- swipes: right goes back, left reads from the first whole verse on the screen ----------
@@ -482,7 +483,7 @@ const rec = {                      // recorded chapters: fetched once, the last 
   el: null, url: null, soon: {},
   async get(who, b, c) {
     const base = `${AUDIO}${who}/${b}/${c}`, box = window.caches ? await caches.open('db-audio').catch(() => null) : null;
-    const one = async u => { const hit = box && await box.match(u); if (hit) return hit; const res = await fetch(u); if (!res.ok) throw res.status; if (box) await box.put(u, res.clone()).catch(() => {}); return res; };
+    const one = async u => { const hit = box && await box.match(u); if (hit) return hit; const res = await fetch(u, window.AbortSignal?.timeout ? { signal: AbortSignal.timeout(45000) } : {}); if (!res.ok) throw res.status; if (box) await box.put(u, res.clone()).catch(() => {}); return res; };
     const [a, t] = await Promise.all([one(base + '.mp3'), one(base + '.json')]), out = { blob: new Blob([await a.arrayBuffer()], { type: 'audio/mpeg' }), t: await t.json() };   // phones need the type spelled out
     if (box) box.keys().then(k => k.slice(0, Math.max(0, k.length - 120)).forEach(x => box.delete(x))).catch(() => {});
     return out;
@@ -501,7 +502,8 @@ const say = {
   quiet() { clearInterval(this.watch); rec.hush(); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
   stop() { this.id++; const was = this.on; this.on = false; this.v = 0; this.at = 0; const cut = this.quiet(); this.icon(); if (was && R) bar(); return cut; },
   toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.ask(this.at || R?.s || 1); },
-  ask(v) { if (R) R.hand = R.near = null; if (S['s:reader']?.[0]) this.start(v); else chooser(v); },          // the first play asks who should read; after that it just plays
+  hear(a, z) { for (let v = a; v <= z; v++) R?.heard.add(v); },                   // verses really played, so a reading is only ticked when all of it was
+  ask(v) { if (!R?.ch) return; R.hand = R.near = null; if (S['s:reader']?.[0]) this.start(v); else chooser(v); },          // the first play asks who should read; after that it just plays
   voice() {
     const l = speechSynthesis.getVoices(), en = l.filter(x => /^en/i.test(x.lang)), us = en.filter(x => /^en[-_]US/i.test(x.lang));
     return l.find(x => x.voiceURI === cfg('voice')) || us.find(x => x.default) || us.find(x => x.localService) || us[0] || en.find(x => x.localService) || en[0] || null;
@@ -520,11 +522,11 @@ const say = {
     rec.url = URL.createObjectURL(d.blob); a.src = rec.url; a.preservesPitch = true;
     a.onloadedmetadata = () => { if (id !== this.id) return; a.playbackRate = cfg('rate'); if (v > 1) a.currentTime = Math.max(0, at[v - 1] - .15); };
     a.ontimeupdate = () => {
-      if (id !== this.id) return; if (a.currentTime >= last - .2) return this.end();
-      let n = at.findIndex(x => x > a.currentTime + .1); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(R.s, Math.min(R.e, n));
-      if (n !== this.v) { this.v = n; mark(); dock(); this.follow(n); }
+      if (id !== this.id) return; if (a.currentTime >= last - .2) { this.hear(this.v, R.e); return this.end(); }
+      let n = at.findIndex(x => x > a.currentTime + .1); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(v, this.v, Math.min(R.e, n));
+      if (n !== this.v) { this.hear(this.v, n - 1); this.v = n; mark(); dock(); this.follow(n); }
     };
-    a.onended = () => id === this.id && this.end();
+    a.onended = () => { if (id === this.id) { this.hear(this.v, R.e); this.end(); } };
     a.onerror = () => { if (id === this.id) { this.stop(); this.phone(v); } };
     a.onpause = () => { if (id === this.id && !a.ended) { const w = this.v; this.stop(); this.at = w; mark(); } };   // a call or headphones pulled out
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: ref(R.i), artist: cfg('name'), artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); navigator.mediaSession.setActionHandler('pause', () => this.on && this.toggle()); navigator.mediaSession.setActionHandler('play', () => !this.on && R && this.toggle()); } catch {}
@@ -549,7 +551,7 @@ const say = {
   },
   piece(parts, n, v, id) {
     if (id !== this.id || !R) return;
-    if (n >= parts.length) return this.line(v + 1, id);
+    if (n >= parts.length) { this.hear(v, v); return this.line(v + 1, id); }
     clearInterval(this.watch);
     const s = speechSynthesis, u = this.u = new SpeechSynthesisUtterance(parts[n]), vo = this.tries < 2 ? this.voice() : null;
     if (vo) { u.voice = vo; u.lang = vo.lang.replace('_', '-'); } else u.lang = 'en-US';
@@ -571,10 +573,22 @@ const say = {
     s.resume?.(); s.speak(u);
   },
   async end() {
-    this.stop(); mark(); if (cfg('auto') !== 'on' || !R) return;
-    if (R.i.item && R.list) { tick(R.i.item, true); const nx = nextItem(); if (nx) { await openReader(nx, R.list); this.start(R?.s || 1); } else { closeReader(); toast('All done for today'); } } else bar();
+    this.stop(); if (!R) return; mark();
+    const it = R.i.item; if (cfg('auto') !== 'on' || !it || !R.list) return bar();
+    let n = 0; for (let v = R.s; v <= R.e; v++) if (R.heard.has(v)) n++;
+    if (n > R.e - R.s || done(it)) return this.next(); finished(n);
+  },
+  async next() {                   // tick this reading and keep going with the next
+    const it = R.i.item; if (!done(it)) tick(it, true); const nx = nextItem();
+    if (nx) { await openReader(nx, R.list); if (R?.ch) this.start(R.s); } else { closeReader(); toast('All done for today'); }
   }
 };
+function finished(n) {             // listened to only part of it: ask, never assume
+  const it = R.i.item, nx = nextItem();
+  $('rb').replaceChildren(h('div', { id: 'ch', role: 'group', 'aria-label': 'Finished?' }, h('h3', { style: 'flex:1 0 100%;font-size:25px' }, `Finished ${ref(it)}?`), h('p.note', { style: 'flex:1 0 100%;margin:0', role: 'status' }, `You listened to ${n} of ${R.e - R.s + 1} verses.`),
+    h('button.btn.q', { onclick: bar }, 'Not yet'), h('button.btn', { onclick: () => say.next() }, nx ? 'Yes, play next' : 'Yes, mark it read')));
+  dock();
+}
 function chooser(v) {
   if (!R) return;
   const about = { hannah: 'Very soft and slow', samuel: 'Easygoing and steady', elijah: 'Deeper', phone: 'Works with no internet' }, now = S['s:reader']?.[0];

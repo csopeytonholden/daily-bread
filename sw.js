@@ -1,6 +1,6 @@
 // Saves the whole app and Bible on the device so it opens with no internet.
 // Change the number in CACHE whenever any file changes.
-const CACHE = 'daily-bread-9';
+const CACHE = 'daily-bread-10';
 const FILES = ['./', 'index.html', 'app.js', 'data.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', ...Array.from({ length: 66 }, (_, i) => `kjv/${i}.json`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('daily-bread-') && x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));
@@ -15,9 +15,9 @@ self.addEventListener('push', e => e.waitUntil((async () => {
   let kind = 'daily', j = null; try { kind = e.data.json().kind; } catch {}
   try { j = await (await (await caches.open('db-next')).match('next.json')).json(); } catch {}
   const n = new Date(), iso = n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'), d = j?.days?.[iso];
-  let body = d ? `Day ${d[0]}: ${d[1]}` : 'Your reading for today is ready.';
-  if (d && j.done === iso) body = `Day ${d[0]} is done. Well read!`;
-  if (kind === 'test') body = 'Reminders are working. ' + body;
-  await self.registration.showNotification(j?.name || 'Daily Bread', { body, icon: 'icon-192.png', tag: 'daily-bread', renotify: true });
+  let title = d ? `Day ${d[0]}` : j?.name || 'Daily Bread', body = d ? d[1] : 'Your reading for today is ready.';   // phones add "from Daily Bread" themselves
+  if (d && j.done === iso) { title += ' is done'; body = 'Well read!'; }
+  if (kind === 'test') { body = `${title}: ${body}`; title = 'Reminders are working'; }
+  await self.registration.showNotification(title, { body, icon: 'icon-192.png', tag: 'daily-bread', renotify: true });
 })()));
 self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => { const c = l[0]; if (c) { c.postMessage('today'); return c.focus(); } return self.clients.openWindow('./#today'); })); });

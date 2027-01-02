@@ -168,7 +168,7 @@ const V = {
     return [head('Today', fmt(st.now), h('div.big', {}, h('b', {}, String(s)), 'day streak')),
       st.before && h('p.onbg', {}, `Your plan starts ${fmt(st.start)}. You can read ahead.`), st.over && h('p.onbg', {}, 'The last day has passed. Anything left is listed here.'),
       h('div.panel', {}, st.own.map(i => itemRow(i, list)), !st.own.length && h('p', {}, 'No new chapters today.')),
-      st.catchup.length > 0 && [h('h2.sect', {}, 'Catch-up'), h('p.onbg', { style: 'margin:0 0 8px' }, cfg('missed') === 'spread' && !st.over ? `${st.late.length} missed, shared over the ${st.p.days - st.T + 1} days left. You still finish on time.` : 'Missed from earlier days'), h('div.panel', {}, st.catchup.map(i => itemRow(i, list, 'From day ' + i.d)))],
+      st.catchup.some(i => !done(i)) && [h('h2.sect', {}, 'Catch-up'), h('p.onbg', { style: 'margin:0 0 8px' }, cfg('missed') === 'spread' && !st.over ? `${st.late.length} missed, shared over the ${st.p.days - st.T + 1} days left. You still finish on time.` : 'Missed from earlier days'), h('div.panel', {}, st.catchup.map(i => itemRow(i, list, 'From day ' + i.d)))],
       left.length ? h('button.btn.wide', { onclick: () => openReader(left[0], list) }, `Read ${ref(left[0])}`) : h('h2', { style: 'font-size:28px;text-align:center;color:var(--gold)' }, 'All done for today'),
       h('p.onbg', { style: 'text-align:center' }, left.length ? `About ${mins(left)} minutes left, day ${st.T} of ${st.p.days}` : st.T < st.p.days ? 'Next: ' + refs([...st.p.byDay[st.T + 1], ...st.extra(st.T + 1)]) : 'You have reached the last day.')];
   },
@@ -332,10 +332,9 @@ function drawBar() {
   if (sel) return $('rb').replaceChildren(h('div', {}, [1, 2, 3, 4].map(c => h('button.dot.h' + c, { 'aria-label': ['Yellow', 'Green', 'Blue', 'Pink'][c - 1] + ' highlight', onclick: () => { put(k(sel), get(k(sel), 0) === c ? null : c); sel = null; mark(); bar(); } })),
     h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.ask(v); } }, 'Listen')));
   const nx = nextItem(), on = it && done(it);
-  const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:30px;text-decoration:underline', onclick: () => help() }, 'No sound?'),
-    who = say.on && h('button.btn.q', { style: 'flex:1 0 100%;min-height:42px;padding:4px 14px', onclick: () => chooser(say.v) }, (say.via === 'phone' ? 'Phone voice' : READERS.find(x => x[0] === cfg('reader'))[1]) + ' is reading. Change voice');
+  const ns = say.on && h('button.note', { style: 'flex:1 0 100%;text-align:center;margin:0;min-height:30px;text-decoration:underline', onclick: () => help() }, 'No sound?');
   const pc = i.c > 1 ? { b: i.b, c: i.c - 1 } : null, nc = i.c < WORDS[i.b].length ? { b: i.b, c: i.c + 1 } : null;
-  $('rb').replaceChildren(h('div', {}, who, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
+  $('rb').replaceChildren(h('div', {}, !R.list && pc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Previous chapter', onclick: () => openReader(pc) }, ic('back')),
     it ? h('button.btn' + (on ? '.q' : ''), { onclick: () => { if (on && nx) return openReader(nx, R.list); tick(it, !on); if (!on && nx) openReader(nx, R.list); else if (!on && R.list) { closeReader(); toast('All done. Well read!'); } else bar(); } }, on ? (nx ? 'Next: ' + ref(nx) : 'Read. Tap to undo') : nx ? 'Mark read, next ' + ref(nx) : 'Mark read') : h('span.note', { style: 'flex:1;text-align:center' }, 'Not in this plan'),
     !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')), ns));
 }
@@ -541,7 +540,7 @@ const rem = {
   outline() {                      // leaves the coming year's readings on the phone, so the reminder can name them without telling the sender anything
     if (!this.able || !this.st.on || !window.caches) return;
     const st = status(), slide = cfg('missed') === 'slide', days = {};
-    for (let i = 0; i < 400; i++) { const iso = addDays(st.now, i), d = slide ? st.T : gap(st.start, iso) + 1; if (d < 1 || d > st.p.days) continue; const l = [...st.p.byDay[d], ...(i ? st.extra(d) : st.catchup)]; days[iso] = [d, refs(l) || 'a rest day']; }
+    for (let i = 0; i < 400; i++) { const iso = addDays(st.now, i), d = slide ? st.T : gap(st.start, iso) + 1; if (d < 1 || d > st.p.days) continue; const l = [...st.p.byDay[d], ...(i ? st.extra(d) : st.catchup).filter(x => !done(x))]; days[iso] = [d, refs(l) || 'a rest day']; }
     const t = [...st.own, ...st.catchup], o = { name: cfg('name'), days, done: t.length && t.every(done) ? st.now : '' };
     return caches.open('db-next').then(c => c.put('next.json', new Response(JSON.stringify(o)))).catch(() => {});
   },

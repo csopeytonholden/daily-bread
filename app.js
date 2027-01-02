@@ -160,12 +160,20 @@ const STARTERS = [
   { name: 'New Testament in 90 days', days: 90, tracks: [{ b: NT, x: 1 }] }];
 let planCache = {};
 const customs = () => Object.keys(S).filter(k => k.startsWith('p:') && S[k][0]).map(k => ({ id: k.slice(2), ...S[k][0] }));
+// Each part has its own short id (t.i), and a reading is named after its part, so editing one part never moves ticks in
+// another. Plans saved before this counted repeats across the whole plan; they get ids, and their ticks move, when edited.
+const editable = (def, id) => ({ ...structuredClone(def), id, tracks: def.tracks.map((t, o) => ({ ...structuredClone(t), o })) });
+function named(tracks) { let n = 0; const used = new Set(tracks.map(t => t.i)); return tracks.map(t => { let i = t.i; if (!i) { do i = Date.now().toString(36).slice(-5) + (n++).toString(36); while (used.has(i)); used.add(i); } return { b: t.b, x: t.x, i }; }); }
+function moves(old, tracks, next, id) {   // what an edit does to readings already done: [old key, new key or null when it is no longer in the plan]
+  const to = {}; build(next, id).forEach(i => to[[tracks[i.t].o, i.b, i.c, i.r]] = i.k);
+  return build(old, id).filter(done).map(i => [i.k, to[[i.t, i.b, i.c, i.r]] || null]);
+}
 function build(def, id) {           // spread each part's chapters over the days, balanced by length
   const items = [], count = {};
   def.tracks.forEach((t, ti) => {
-    const ch = []; for (let r = 0; r < t.x; r++) for (const b of t.b) WORDS[b].forEach((w, c) => ch.push([b, c + 1, w]));
+    const ch = []; for (let r = 0; r < t.x; r++) for (const b of t.b) WORDS[b].forEach((w, c) => ch.push([b, c + 1, w, r]));
     const tot = ch.reduce((a, c) => a + c[2], 0); let run = 0;
-    for (const [b, c, w] of ch) { const n = count[b + '.' + c] = (count[b + '.' + c] || 0) + 1; items.push({ k: `d:${id}:${b}.${c}.${n}`, d: Math.min(def.days, Math.floor((run + w / 2) / tot * def.days) + 1), t: ti, b, c }); run += w; }
+    for (const [b, c, w, r] of ch) { const n = count[b + '.' + c] = (count[b + '.' + c] || 0) + 1; items.push({ k: `d:${id}:${b}.${c}.${t.i ? t.i + '-' + r : n}`, r, d: Math.min(def.days, Math.floor((run + w / 2) / tot * def.days) + 1), t: ti, b, c }); run += w; }
   });
   return items.sort((a, b) => a.d - b.d || a.t - b.t);
 }
@@ -287,7 +295,7 @@ const V = {
     const hl = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).length;
     return [head('Settings', `Saved ${where}`),
       h('h2.sect', {}, 'Plan'), h('div.panel', {},
-        h('div.set', {}, h('b', {}, 'Reading plan'), h('div.seg', {}, [{ id: 'mch', name: 'M’Cheyne' }, ...customs()].map(x => h('button', { 'aria-pressed': p.id === x.id, onclick: () => { put('s:plan', x.id); paint(true); } }, x.name))), h('div', { style: 'display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap' }, h('button.btn', { onclick: () => { draft = structuredClone({ ...STARTERS[0], id: null }); go('set', { builder: 1 }); } }, 'Build my own plan'), p.id !== 'mch' && h('button.btn.q', { onclick: () => { draft = structuredClone({ ...S['p:' + p.id][0], id: p.id }); go('set', { builder: 1 }); } }, 'Edit this plan'))),
+        h('div.set', {}, h('b', {}, 'Reading plan'), h('div.seg', {}, [{ id: 'mch', name: 'M’Cheyne' }, ...customs()].map(x => h('button', { 'aria-pressed': p.id === x.id, onclick: () => { put('s:plan', x.id); paint(true); } }, x.name))), h('div', { style: 'display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap' }, h('button.btn', { onclick: () => { draft = structuredClone({ ...STARTERS[0], id: null }); go('set', { builder: 1 }); } }, 'Build my own plan'), p.id !== 'mch' && h('button.btn.q', { onclick: () => { draft = editable(S['p:' + p.id][0], p.id); go('set', { builder: 1 }); } }, 'Edit this plan'))),
         h('div.set', {}, h('label', { for: 'start' }, 'Start date'), h('input', { id: 'start', type: 'date', value: st.start, onchange: e => { if (e.target.value) { put('s:start:' + p.id, e.target.value); paint(true); } } })),
         pick('missed', 'If I miss a day', [['spread', 'Spread it out'], ['owe', 'Show what I owe'], ['slide', 'Slide the plan']], { spread: 'Missed chapters are shared over the days left, so you still finish on time.', owe: 'Every missed chapter shows on Today until it is read.', slide: 'The plan waits for you and the finish date moves.' }[cfg('missed')]),
         h('p.note', {}, 'You finish ' + fmt(dateOf(st, p.days), { month: 'long', day: 'numeric', year: 'numeric' }) + '.')),
@@ -320,6 +328,12 @@ const V = {
   builder() {
     const d = draft, re = () => paint(true), good = d.tracks.length && d.tracks.every(t => t.b.length) && d.days > 0;
     const items = good ? build(d, 'x') : [], avg = good ? Math.max(1, Math.round(items.reduce((a, i) => a + words(i), 0) / d.days / 220)) : 0;
+    const old = d.id && S['p:' + d.id]?.[0], tracks = good ? named(d.tracks) : [], next = { name: d.name.trim() || 'My plan', days: d.days, tracks }, mv = good && old ? moves(old, d.tracks, next, d.id) : [], lost = mv.filter(x => !x[1]).length;
+    const save = () => {
+      const id = d.id || 'c' + Date.now().toString(36); next.name = d.name.trim() || 'My plan'; if (old) snap(`Edited “${old.name}”`);
+      const was = mv.map(([a]) => S[a][0]); mv.forEach(([a, z]) => z !== a && put(a, null)); mv.forEach(([a, z], n) => z && z !== a && put(z, was[n]));
+      put('p:' + id, next); if (!d.id) put('s:start:' + id, today()); put('s:plan', id); planCache = {}; draft = null; go('today'); toast(old ? 'Plan saved' : 'Plan started');
+    };
     return [h('button.btn.q', { onclick: () => go('set'), style: 'margin-bottom:16px' }, 'Cancel'), head(d.id ? 'Edit plan' : 'Build a plan', 'Each part is read a little every day'),
       !d.id && h('div.panel', {}, h('div.set', {}, h('b', {}, 'Start from'), h('div.seg', {}, STARTERS.map(s => h('button', { 'aria-pressed': d.name === s.name, onclick: () => { draft = structuredClone({ ...s, id: null }); re(); } }, s.name))))),
       h('div.panel', {}, h('div.set', {}, h('label', { for: 'pn' }, 'Plan name'), h('input', { id: 'pn', value: d.name, maxlength: 30, oninput: e => d.name = e.target.value })), h('div.set', {}, h('label', { for: 'pd' }, 'Days to finish'), h('input', { id: 'pd', type: 'number', inputmode: 'numeric', min: 1, max: 1100, value: d.days, onchange: e => { d.days = Math.max(1, Math.min(1100, Math.round(+e.target.value) || 365)); re(); } }))),
@@ -330,8 +344,9 @@ const V = {
         h('div.set', {}, h('b', {}, 'Times through'), h('div.seg', {}, [1, 2, 3, 4, 6, 12].map(x => h('button', { 'aria-pressed': t.x === x, onclick: () => { t.x = x; re(); } }, String(x))))))),
       d.tracks.length < 6 && h('button.btn.q.wide', { style: 'margin-bottom:16px', onclick: () => { d.tracks.push({ b: [], x: 1 }); re(); } }, 'Add another part'),
       h('div.panel', { style: 'padding:14px 16px' }, good ? [h('b', {}, `About ${avg} minutes a day`), h('br'), 'Day 1: ' + (refs(items.filter(i => i.d === 1)) || 'rest day')] : 'Every part needs at least one book.'),
-      h('button.btn.wide', { onclick: () => { if (!good) return toast('Every part needs at least one book'); const id = d.id || 'c' + Date.now().toString(36); put('p:' + id, { name: d.name.trim() || 'My plan', days: d.days, tracks: d.tracks.map(({ b, x }) => ({ b, x })) }); if (!d.id) put('s:start:' + id, today()); put('s:plan', id); planCache = {}; draft = null; go('today'); toast('Plan started'); } }, d.id ? 'Save plan' : 'Save and start today'),
-      d.id && h('button.btn.q.wide', { style: 'margin-top:10px', onclick: () => { put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set'); toast('Plan removed. Back to M’Cheyne'); } }, 'Delete this plan')];
+      lost > 0 && h('p.onbg', { role: 'status' }, `${lost} finished ${lost === 1 ? 'reading is' : 'readings are'} no longer in this plan and will not count. You can undo this in Settings.`),
+      !good ? h('button.btn.wide', { onclick: () => toast('Every part needs at least one book') }, 'Save plan') : lost ? sure('Save plan', 'Tap again to save anyway', save) : h('button.btn.wide', { onclick: save }, d.id ? 'Save plan' : 'Save and start today'),
+      d.id && h('div', { style: 'margin-top:10px' }, sure('Delete this plan', 'Tap again to delete it', () => { snap(`Deleted “${old.name}”`); put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set'); toast('Plan deleted. You can undo this in Settings'); }))];
   }
 };
 const readOpts = pick => [

@@ -191,8 +191,8 @@ function refs(l) {                 // "Genesis 9-10, Matthew 9"
   return o.map(p => p.z > p.c ? (p.b === 18 ? 'Psalms' : NAMES[p.b]) + ' ' + p.c + '-' + p.z : ref(p)).join(', ');
 }
 // What is due now. "spread" shares missed chapters evenly over the days that are left.
-function status() {
-  const p = plan(), now = today(), start = startOf(p.id);
+function status(now = today()) {
+  const p = plan(), start = startOf(p.id);
   let T = gap(start, now) + 1;
   const before = T < 1, over = T > p.days, mode = cfg('missed');
   T = Math.max(1, Math.min(p.days, T));
@@ -200,6 +200,12 @@ function status() {
   const late = p.items.filter(i => i.d < T && (!done(i) || done(i) === now));
   const left = p.days - T + 1, per = mode === 'spread' && !over ? Math.ceil(late.length / left) : late.length;
   return { p, now, start, T, before, over, late, per, own: p.byDay[T], catchup: late.slice(0, per), extra: d => mode === 'spread' && d > T ? late.slice(per * (d - T), per * (d - T + 1)) : [] };
+}
+// The one list of what belongs to a day, used by Today, the shelf, Days, the month and the reminder: that day's own
+// chapters, then the missed ones shared to it. Catch-up leaves the list once it has all been read.
+function assigned(st, d = st.T) {
+  const x = d === st.T ? st.catchup : st.extra(d).filter(i => !done(i));
+  return [...st.p.byDay[d], ...(x.some(i => !done(i)) ? x : [])];
 }
 const dateOf = (st, d) => cfg('missed') === 'slide' ? addDays(st.now, d - st.T) : addDays(st.start, d - 1);
 const dayLabel = (st, d) => { const a = 'Day ' + d, b = fmt(dateOf(st, d), { weekday: 'short', month: 'short', day: 'numeric' }), l = cfg('label'); return l === 'day' ? a : l === 'date' ? b : a + ', ' + b; };
@@ -246,29 +252,29 @@ const V = {
       h('div.panel', {}, h('div.chg', {}, WORDS[b].map((_, c) => { const l = by[c + 1] || [], d = l.filter(done).length; return h('button' + (l.length && d === l.length ? '.did' : d ? '.part' : ''), { onclick: () => openReader({ b, c: c + 1 }, null), 'aria-label': `Chapter ${c + 1}` }, String(c + 1)); })), h('p.note', {}, 'Tap a chapter to read it. An outline means it has been read once and comes around again.'))];
   },
   today() {
-    const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), s = streak();
+    const st = status(), list = assigned(st), late = list.slice(st.own.length), left = list.filter(i => !done(i)), s = streak();
     return [head('Today', fmt(st.now), h('div.big', {}, h('b', {}, String(s)), 'day streak')),
       st.before && h('p.onbg', {}, `Your plan starts ${fmt(st.start)}. You can read ahead.`), st.over && h('p.onbg', {}, 'The last day has passed. Anything left is listed here.'),
       h('div.panel', {}, st.own.map(i => itemRow(i, list)), !st.own.length && h('p', {}, 'No new chapters today.')),
-      st.catchup.some(i => !done(i)) && [h('h2.sect', {}, 'Catch-up'), h('p.onbg', { style: 'margin:0 0 8px' }, cfg('missed') === 'spread' && !st.over ? `${st.late.length} missed, shared over the ${st.p.days - st.T + 1} days left. You still finish on time.` : 'Missed from earlier days'), h('div.panel', {}, st.catchup.map(i => itemRow(i, list, 'From day ' + i.d)))],
+      late.length > 0 && [h('h2.sect', {}, 'Catch-up'), h('p.onbg', { style: 'margin:0 0 8px' }, cfg('missed') === 'spread' && !st.over ? `${st.late.length} missed, shared over the ${st.p.days - st.T + 1} days left. You still finish on time.` : 'Missed from earlier days'), h('div.panel', {}, late.map(i => itemRow(i, list, 'From day ' + i.d)))],
       left.length ? h('button.btn.wide', { onclick: () => openReader(left[0], list) }, `Read ${ref(left[0])}`) : h('h2', { style: 'font-size:28px;text-align:center;color:var(--gold)' }, 'All done for today'),
-      h('p.onbg', { style: 'text-align:center' }, left.length ? `About ${mins(left)} minutes left, day ${st.T} of ${st.p.days}` : st.T < st.p.days ? 'Next: ' + refs([...st.p.byDay[st.T + 1], ...st.extra(st.T + 1)]) : 'You have reached the last day.')];
+      h('p.onbg', { style: 'text-align:center' }, left.length ? `About ${mins(left)} minutes left, day ${st.T} of ${st.p.days}` : st.T < st.p.days ? 'Next: ' + refs(assigned(st, st.T + 1)) : 'You have reached the last day.')];
   },
   days() {
     const st = status(), p = st.p;
     const seg = h('div.seg.onseg', {}, [['List', false], ['Month', true]].map(([t, v]) => h('button', { 'aria-pressed': calView === v, onclick: () => { calView = v; paint(); } }, t)));
     if (!calView) return [head(p.name, `${p.days} days, ${pct(p)}% read`), h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, seg, h('button.btn.q', { onclick: () => $('now')?.scrollIntoView({ block: 'center' }) }, 'Go to today')),
-      h('div.panel.days', {}, p.byDay.slice(1).map((l, x) => { const d = x + 1, ex = st.extra(d), all = l.length && l.every(done); return h('button.day' + (all ? '.did' : '') + (d === st.T ? '.now' : ''), { id: d === st.T ? 'now' : null, onclick: () => go('days', { day: d }) }, h('small', {}, dayLabel(st, d)), refs(l) || 'Rest day', ex.length > 0 && h('em', {}, ' + ' + refs(ex))); }))];
+      h('div.panel.days', {}, p.byDay.slice(1).map((l, x) => { const d = x + 1, due = assigned(st, d), ex = due.slice(l.length), all = due.length && due.every(done); return h('button.day' + (all ? '.did' : '') + (d === st.T ? '.now' : ''), { id: d === st.T ? 'now' : null, onclick: () => go('days', { day: d }) }, h('small', {}, dayLabel(st, d)), refs(l) || 'Rest day', ex.length > 0 && h('em', {}, ' + ' + refs(ex))); }))];
     month ||= st.now.slice(0, 7);
     const [y, m] = month.split('-').map(Number), lead = new Date(y, m - 1, 1).getDay(), len = new Date(y, m, 0).getDate();
     const mv = n => { const d = new Date(y, m - 1 + n, 1); month = d.getFullYear() + '-' + pad(d.getMonth() + 1); paint(true); };
     return [head(p.name, `${p.days} days, ${pct(p)}% read`), seg, h('div.panel', {}, h('div.mon', {}, h('button.ck', { onclick: () => mv(-1), 'aria-label': 'Previous month' }, ic('back')), h('h2', {}, new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })), h('button.ck', { onclick: () => mv(1), 'aria-label': 'Next month' }, ic('next'))),
       h('div.cal', {}, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => h('span', {}, x)), Array.from({ length: lead }, () => h('div')), Array.from({ length: len }, (_, x) => {
-        const iso = month + '-' + pad(x + 1), d = gap(dateOf(st, 1), iso) + 1, l = p.byDay[d] || [], n = l.filter(done).length, ok = d >= 1 && d <= p.days;
+        const iso = month + '-' + pad(x + 1), d = gap(dateOf(st, 1), iso) + 1, ok = d >= 1 && d <= p.days, l = ok ? assigned(st, d) : [], n = l.filter(done).length;
         return h('button' + (l.length && n === l.length ? '.did' : n ? '.part' : '') + (iso === st.now ? '.now' : '') + (ok ? '' : '.off'), { onclick: () => ok && go('days', { day: d }), 'aria-label': fmt(iso) + (ok ? ', day ' + d : '') }, String(x + 1)); })))];
   },
   day(d) {
-    const st = status(), l = st.p.byDay[d], ex = st.extra(d), all = [...l, ...ex], full = all.length > 0 && all.every(done);
+    const st = status(), all = assigned(st, d), ex = all.slice(st.p.byDay[d].length), full = all.length > 0 && all.every(done);
     return [h('button.btn.q', { onclick: () => { go('days'); $('now') && !calView && $('now').scrollIntoView({ block: 'center' }); }, style: 'margin-bottom:16px' }, 'Back to days'), head('Day ' + d, fmt(dateOf(st, d))),
       h('div.panel', {}, all.map(i => itemRow(i, all, ex.includes(i) ? 'Catch-up from day ' + i.d : null)), !all.length && h('p', {}, 'Nothing scheduled.')),
       all.length > 0 && h('button.btn.wide', { onclick: () => { all.forEach(i => { if (!!done(i) === full) tick(i, !full); }); paint(true); } }, full ? 'Mark day unread' : 'Mark whole day read')];
@@ -351,9 +357,9 @@ function draw(soft) {
   const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
   $('main').replaceChildren(...view.flat(9).filter(Boolean));
   $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
-  const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), shown = st.catchup.some(i => !done(i)) ? list : st.own, show = tab === 'shelf' && !sub;
+  const st = status(), list = assigned(st), left = list.filter(i => !done(i)), show = tab === 'shelf' && !sub;
   $('strip').hidden = !show; rem.later();
-  if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${shown.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
+  if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${list.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
 }
 
 // ---------- reader ----------
@@ -625,11 +631,17 @@ const rem = {
     const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(), sig = [sub?.endpoint, s.time, Intl.DateTimeFormat().resolvedOptions().timeZone].join();
     if (!sub || sig !== s.sig || Date.now() - s.at > 3 * 864e5) await this.join(s.time); else await this.outline();
   },
-  outline() {                      // leaves the coming year's readings on the phone, so the reminder can name them without telling the sender anything
+  outline() {                      // leaves the coming readings on the phone, so the reminder can name them without telling the sender anything
     if (!this.able || !this.st.on || !window.caches) return;
-    const st = status(), slide = cfg('missed') === 'slide', days = {};
-    for (let i = 0; i < 400; i++) { const iso = addDays(st.now, i), d = slide ? st.T : gap(st.start, iso) + 1; if (d < 1 || d > st.p.days) continue; const l = [...st.p.byDay[d], ...(i ? st.extra(d) : st.catchup).filter(x => !done(x))]; days[iso] = [d, refs(l) || 'a rest day']; }
-    const t = [...st.own, ...st.catchup], o = { name: cfg('name'), days, done: t.length && t.every(done) ? st.now : '' };
+    // Each coming morning is worked out as the app would show it then if nothing more were read. Reading more redraws it.
+    // Past two months without opening the app, the reminder just says a reading is ready.
+    const now = today(), days = {};
+    for (let i = 0; i < 60; i++) {
+      const iso = addDays(now, i), st = status(iso); if (st.before) continue;
+      const l = assigned(st), all = refs(l), n = l.length - st.own.length;
+      days[iso] = [st.T, (all.length > 140 && n ? `${refs(st.own)}, and ${n} to catch up` : all) || 'a rest day'];
+    }
+    const t = assigned(status()), o = { name: cfg('name'), days, done: t.length && t.every(done) ? now : '' };
     return caches.open('db-next').then(c => c.put('next.json', new Response(JSON.stringify(o)))).catch(() => {});
   },
   later() { clearTimeout(this.t); this.t = setTimeout(() => this.outline(), 800); }

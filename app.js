@@ -29,7 +29,29 @@ const fmt = (iso, o = { weekday: 'long', month: 'long', day: 'numeric' }) => dt(
 // s:* settings, p:* custom plans, d:<plan>:<reading> date read, h:<book>.<chapter>.<verse> highlight
 const KEY = 'daily-bread-v1';
 let S = {};
-try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+// Every entry is checked before it is trusted, whether it was saved here, pasted in, opened from a file or synced.
+const isMap = o => !!o && typeof o === 'object' && !Array.isArray(o);
+const int = (n, a, z) => Number.isInteger(n) && n >= a && n <= z;
+const realDate = x => { if (typeof x !== 'string' || !/^(19|20|21)\d\d-\d\d-\d\d$/.test(x)) return false; const [y, m, d] = x.split('-').map(Number), t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
+const among = (...l) => v => l.includes(v);
+const RULES = { name: v => typeof v === 'string' && v.length > 0 && v.length <= 24, plan: v => typeof v === 'string' && /^[a-z0-9]{1,20}$/.test(v), look: among('leather', 'clean', 'night', 'sunrise'), accent: v => v === '' || /^#[0-9a-f]{6}$/i.test(v), first: among('shelf', 'today', 'days', 'calendar'), missed: among('spread', 'owe', 'slide'), size: v => int(v, 12, 40), face: among('serif', 'sans'), layout: among('lines', 'para'), label: among('both', 'day', 'date'), rate: v => typeof v === 'number' && v >= .5 && v <= 2, reader: among('hannah', 'samuel', 'elijah', 'phone'), voice: v => typeof v === 'string' && v.length <= 300, auto: among('on', 'off'), swipe: among('on', 'off') };
+const goodPlan = p => isMap(p) && typeof p.name === 'string' && p.name.length > 0 && p.name.length <= 60 && int(p.days, 1, 1100) && Array.isArray(p.tracks) && int(p.tracks.length, 1, 6) &&
+  p.tracks.every(t => isMap(t) && Array.isArray(t.b) && t.b.length > 0 && new Set(t.b).size === t.b.length && t.b.every(b => int(b, 0, 65)) && int(t.x, 1, 12) && (t.i == null || (typeof t.i === 'string' && /^[a-z0-9]{1,12}$/.test(t.i)))) && new Set(p.tracks.map(t => t.i ?? t)).size === p.tracks.length;
+function goodEntry(k, e) {         // true when this key and its [value, time] can be used safely
+  if (!Array.isArray(e) || typeof e[1] !== 'number' || !Number.isFinite(e[1]) || e[1] < 0) return false;
+  const v = e[0]; let m;
+  if (k.startsWith('d:')) return /^d:[a-z0-9]{1,20}:[a-z0-9.-]{1,40}$/.test(k) && (v === null || v === 'x' || realDate(v));
+  if ((m = k.match(/^h:(\d{1,2})\.(\d{1,3})\.(\d{1,3})$/))) return +m[3] >= 1 && +m[3] <= (VERSES[+m[1]]?.[m[2] - 1] || 0) && (v === null || int(v, 1, 4));
+  if (k.startsWith('p:')) return /^p:[a-z0-9]{1,20}$/.test(k) && k !== 'p:mch' && (v === null || goodPlan(v));
+  if (k.startsWith('s:start:')) return /^s:start:[a-z0-9]{1,20}$/.test(k) && (v === null || realDate(v));
+  if (k.startsWith('s:')) { const r = RULES[k.slice(2)]; return !!r && (v === null || r(v)); }
+  return false;
+}
+{ // Anything unreadable is set aside, never silently thrown away, and can never stop the app from opening.
+  let raw = null, bad = false; try { raw = localStorage.getItem(KEY); } catch {}
+  if (raw) { try { const o = JSON.parse(raw); if (!isMap(o)) throw 0; for (const k in o) if (goodEntry(k, o[k])) S[k] = o[k]; else if (!/^s:/.test(k) || RULES[k.slice(2)] || k.startsWith('s:start:')) bad = true; } catch { bad = true; } }
+  if (bad) try { localStorage.setItem(KEY + '-set-aside', raw); } catch {}
+}
 // A new reader starts today. Copies from before this rule all began on January 1, 2027, so keep that date for them.
 // The tiny times (1, 2, 3) let a start date chosen in Settings or pasted in a progress code win.
 if (!window.claude && !S['s:start:mch']) { S['s:start:mch'] = Object.keys(S).length ? ['2027-01-01', 3] : [today(), 1]; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
@@ -38,8 +60,65 @@ const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
 const cfg = k => get('s:' + k, DEF[k]);
 const put = (k, v) => { S[k] = [v, Date.now()]; dirty(k); };
 const groupOf = k => k.startsWith('d:') ? 'done-' + k.split(':')[1] : k.startsWith('h:') ? 'highlights' : 'core';
-const saveLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
-const merge = m => { let ch = false; for (const k in m) { const a = m[k], b = S[k]; if (Array.isArray(a) && typeof a[1] === 'number' && /^[sdph]:/.test(k) && (!b || a[1] > b[1])) { S[k] = [a[0], a[1]]; ch = true; } } return ch; };
+const saveLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch { toast('Could not save. This device may be out of space'); return false; } };
+const merge = m => { let ch = false; for (const k in m) { const a = m[k], b = S[k]; if (goodEntry(k, a) && (!b || a[1] > b[1])) { S[k] = [a[0], a[1]]; ch = true; } } return ch; };
+// Another window of the app saved something: take its news instead of writing over it later.
+addEventListener('storage', e => { if (e.key !== KEY || !e.newValue) return; try { if (merge(JSON.parse(e.newValue))) { planCache = {}; if (!R) paint(true); } } catch {} });
+
+// ---------- safety copy, backup files and progress codes ----------
+// Before anything big (adding a backup, clearing or restarting a plan, deleting or editing one) a copy is kept, so it can be undone.
+const SAFE = 'daily-bread-undo';
+const snap = label => { try { localStorage.setItem(SAFE, JSON.stringify({ label, at: Date.now(), S })); return true; } catch { return false; } };
+const lastSnap = () => { try { const o = JSON.parse(localStorage.getItem(SAFE)); return o && isMap(o.S) && typeof o.label === 'string' && Number.isFinite(o.at) ? o : null; } catch { return null; } };
+function setAll(to) {              // make everything here match `to`, stamped as the newest change so a sync keeps it
+  const t = Date.now();
+  for (const k of new Set([...Object.keys(S), ...Object.keys(to)])) { const v = to[k]?.[0] ?? null; if (JSON.stringify(S[k]?.[0] ?? null) === JSON.stringify(v)) continue; S[k] = [v, t]; pend.add(groupOf(k)); }
+  planCache = {}; draft = null; saveLocal(); push();
+}
+function undoLast() { const o = lastSnap(); if (!o) return; const now = structuredClone(S); setAll(o.S); try { localStorage.setItem(SAFE, JSON.stringify({ label: /^Undo: /.test(o.label) ? o.label.slice(6) : 'Undo: ' + o.label, at: Date.now(), S: now })); } catch {} }
+function readBackup(text) {        // looks at the whole backup before anything is saved; adds nothing itself
+  let m; try { m = JSON.parse(text); } catch { return { error: 'This is not a complete backup or code. Copy all of it and try again.' }; }
+  if (isMap(m) && isMap(m.data)) m = m.data;
+  if (!isMap(m) || !Object.keys(m).some(k => /^[sdph]:/.test(k))) return { error: 'This is not a Daily Bread backup or code.' };
+  const late = Date.now(), all = {}, add = {}, c = { reads: 0, marks: 0, plans: 0, sets: 0, kept: 0, back: 0, bad: 0 };
+  for (const k in m) { if (!/^[sdph]:/.test(k) || (k.startsWith('s:') && !k.startsWith('s:start:') && !RULES[k.slice(2)])) continue; if (goodEntry(k, m[k])) all[k] = [m[k][0], Math.min(m[k][1], late)]; else c.bad++; }
+  if (c.bad) return { error: `This backup is damaged: ${c.bad} ${c.bad === 1 ? 'entry does' : 'entries do'} not make sense. Nothing was changed.` };
+  // Each reading has to belong to a plan that is in the backup or already here.
+  const keys = {}, has = id => keys[id] ||= new Set((id === 'mch' ? plan('mch').items : S['p:' + id]?.[0] ? build(S['p:' + id][0], id) : []).concat(id !== 'mch' && all['p:' + id]?.[0] ? build(all['p:' + id][0], id) : []).map(i => i.k));
+  for (const k in all) if (k.startsWith('d:') && all[k][0] && !has(k.split(':')[1]).has(k)) { delete all[k]; c.lost = (c.lost || 0) + 1; }
+  const pl = all['s:plan']?.[0]; if (pl && pl !== 'mch' && !all['p:' + pl]?.[0] && !S['p:' + pl]?.[0]) delete all['s:plan'];
+  all['s:start:mch'] ||= ['2027-01-01', 2];
+  for (const k in all) {
+    const [v, t] = all[k], now = S[k]; if (v === null) continue;                    // adding never un-reads, un-highlights or deletes
+    if (k.startsWith('d:')) { if (now?.[0]) continue; c.reads++; if (now) c.back++; add[k] = [v, late]; }
+    else if (k.startsWith('s:')) { if ((!now || now[1] === 1 || t > now[1]) && now?.[0] !== v) { c.sets++; add[k] = [v, t]; } }
+    else if (!now?.[0]) { c[k[0] === 'h' ? 'marks' : 'plans']++; add[k] = [v, late]; }
+    else if (JSON.stringify(now[0]) !== JSON.stringify(v)) c.kept++;
+  }
+  return { all, add, c, total: Object.keys(all).filter(k => k.startsWith('d:') && all[k][0]).length };
+}
+const fileName = () => `Daily-Bread-backup-${today()}.json`;
+async function saveFile() {
+  const text = JSON.stringify({ app: 'Daily Bread', version: 1, saved: new Date().toISOString(), data: S }), file = new File([text], fileName(), { type: 'application/json' });
+  try { if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e?.name === 'AbortError') return; }
+  const u = URL.createObjectURL(file), a = h('a', { href: u, download: file.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000);
+}
+let imp = null;                    // the backup being looked at: { text, r }
+function backupPanel(sure) {
+  const look = text => { imp = { text, r: readBackup(text) }; paint(); $('impr')?.focus(); }, n = (x, one, many) => `${x} ${x === 1 ? one : many || one + 's'}`;
+  const finish = (label, fn) => { if (!snap(label)) return toast('Not enough space to keep a safety copy, so nothing was changed'); fn(); imp = null; apply(); paint(); toast('Done. You can undo this below'); };
+  const r = imp?.r, c = r?.c, o = lastSnap(), file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) return toast('That file is too large to be a backup'); look(await f.text()); } });
+  return [h('h2.sect', {}, 'Backup and moving'), h('div.panel', {},
+    h('div.set', {}, h('b', {}, 'Save a copy'), h('p.note', {}, 'Your reading, highlights, plans and settings, to keep safe or move to another device.'), h('div.two', {}, h('button.btn', { onclick: saveFile }, 'Save backup file'), h('button.btn.q', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { imp = { text: t }; paint(); $('bk').focus(); $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'))),
+    h('div.set', {}, h('label', { for: 'bk' }, 'Bring in a copy'), h('p.note', {}, 'You will see what it holds before anything changes.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here', value: imp?.text || '' }), h('div.two', {}, h('button.btn', { onclick: () => $('bk').value.trim() ? look($('bk').value) : toast('Paste a code first') }, 'Check this code'), file, h('button.btn.q', { onclick: () => file.click() }, 'Open backup file')),
+      r && h('div', { id: 'impr', tabindex: -1, role: 'status', style: 'border:1.5px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:16px;outline:0' }, r.error ? h('p', { style: 'margin:0' }, r.error) : [
+        h('b', {}, 'Adding this would bring in:'), h('p', { style: 'margin:6px 0' }, `${n(c.reads, 'reading')}, ${n(c.marks, 'highlight')}, ${n(c.plans, 'plan')} and ${n(c.sets, 'newer setting')}.`),
+        h('p.note', {}, 'Nothing you have read or highlighted here is removed.', c.back > 0 && ` ${n(c.back, 'reading')} you unticked here would be ticked again.`, c.kept > 0 && ` ${n(c.kept, 'item is', 'items are')} different here, and this device’s version stays.`, c.lost > 0 && ` ${n(c.lost, 'reading')} did not match any plan and will be left out.`),
+        h('button.btn.wide', { style: 'margin:0 0 8px', onclick: () => finish('Added a backup', () => { Object.assign(S, r.add); Object.keys(r.add).forEach(k => pend.add(groupOf(k))); planCache = {}; saveLocal(); push(); }) }, 'Add to what is here'),
+        sure('Replace everything here', `Tap again: use only the backup (${n(r.total, 'reading')})`, () => finish('Replaced with a backup', () => setAll(r.all))),
+        h('button.btn.q.wide', { onclick: () => { imp = null; paint(); } }, 'Cancel')])),
+    o && h('div.set', { style: 'padding-bottom:6px' }, h('b', {}, 'Undo'), h('p.note', {}, `${o.label}, ${new Date(o.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. This puts everything back to how it was just before.`), sure('Undo this', 'Tap again to go back', () => { undoLast(); imp = null; apply(); paint(); toast('Put back'); })))];
+}
 let col = null, ready = false, busy = false, where = 'on this device', pend = new Set(), timer;
 const dirty = k => { saveLocal(); pend.add(groupOf(k)); clearTimeout(timer); timer = setTimeout(push, 700); };
 async function push() {
@@ -132,6 +211,9 @@ function streak() {
 const pct = p => { const n = p.items.filter(done).length / p.items.length * 100; return n && n < 10 ? n.toFixed(1) : String(Math.floor(n)); };
 const tick = (i, on) => { put(i.k, on ? today() : null); };
 
+// A button for big changes: the first tap only asks, the second does it.
+const sure = (text, again, fn) => { let armed = false; const b = h('button.btn.q.wide', { style: 'margin:0 0 10px', onclick: () => { if (!armed) { armed = true; b.textContent = again; setTimeout(() => { armed = false; b.textContent = text; }, 4000); return; } fn(); paint(true); } }, text); return b; };
+
 // ---------- screens ----------
 let tab = { calendar: 'days' }[cfg('first')] || cfg('first'), month = null, calView = cfg('first') === 'calendar', sub = null, draft = null;
 const TABS = [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'Days'], ['set', 'Settings']];
@@ -194,7 +276,6 @@ const V = {
   set() {
     const st = status(), p = st.p;
     const pick = (k, label, opts, note) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, opts.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); paint(true); } }, t))), note && h('p.note', { style: 'margin-top:-6px' }, note));
-    const sure = (text, again, fn) => { let armed = false; const b = h('button.btn.q.wide', { style: 'margin:0 0 10px', onclick: () => { if (!armed) { armed = true; b.textContent = again; setTimeout(() => { armed = false; b.textContent = text; }, 4000); return; } fn(); paint(true); } }, text); return b; };
     const voices = window.speechSynthesis ? speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)) : [];
     const looks = [['leather', 'Leather', '#38200f', '#f3e4c4'], ['clean', 'Clean', '#dfe3ec', '#fff'], ['night', 'Night', '#0e1524', '#2b3a61'], ['sunrise', 'Sunrise', '#1b5363', '#f7c65a']];
     const hl = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).length;
@@ -220,10 +301,10 @@ const V = {
         h('div.set', { style: 'border-top:1px solid var(--line)' }, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
       h('h2.sect', {}, 'Progress'), h('div.panel', { style: 'padding-top:16px' },
         h('p.note', { style: 'margin-top:0' }, `${p.items.filter(done).length} of ${p.items.length} readings done.`),
-        sure('Mark read up to yesterday', 'Tap again to mark them all', () => p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); })),
-        sure('Mark all unread', 'Tap again to clear this plan', () => p.items.forEach(i => { if (done(i)) put(i.k, null); })),
-        sure('Start over from today', 'Tap again to restart', () => { p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
-      h('h2.sect', {}, 'Move to another copy'), h('div.panel', {}, h('div.set', {}, h('label', { for: 'bk' }, 'Progress code'), h('p.note', {}, 'Copy this in one copy of the app and paste it in the other. Nothing already read is lost.'), h('textarea', { id: 'bk', rows: 3, placeholder: 'Paste a code here' }), h('div', { style: 'display:flex;gap:8px;margin-bottom:16px' }, h('button.btn', { onclick: async () => { const t = JSON.stringify(S); try { await navigator.clipboard.writeText(t); toast('Code copied'); } catch { $('bk').value = t; $('bk').select(); toast('Copy the selected text'); } } }, 'Copy my code'), h('button.btn.q', { onclick: () => { let m; try { m = JSON.parse($('bk').value); } catch {} if (!m || typeof m !== 'object' || Array.isArray(m)) return toast('That code is not complete'); m['s:start:mch'] ||= ['2027-01-01', 2]; if (S['s:start:mch']?.[1] === 1) delete S['s:start:mch']; merge(m); saveLocal(); Object.keys(m).forEach(k => pend.add(groupOf(k))); push(); planCache = {}; apply(); paint(); toast('Progress added'); } }, 'Add pasted code'))))];
+        sure('Mark read up to yesterday', 'Tap again to mark them all', () => { snap('Marked read up to yesterday'); p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); }); }),
+        sure('Mark all unread', 'Tap again to clear this plan', () => { snap('Marked all unread'); p.items.forEach(i => { if (done(i)) put(i.k, null); }); }),
+        sure('Start over from today', 'Tap again to restart', () => { snap('Started over'); p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
+      backupPanel(sure)];
   },
   hl() {
     const l = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).map(k => k.slice(2).split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
@@ -260,6 +341,12 @@ function apply() {
   $('txt')?.classList.toggle('para', cfg('layout') === 'para');
 }
 function paint(soft) {
+  try { draw(soft); } catch (e) {
+    console.error(e); if (sub || tab !== 'set') { sub = null; tab = 'set'; draft = imp = null; planCache = {}; try { return draw(); } catch {} }
+    $('strip').hidden = true; $('main').replaceChildren(h('h1', {}, 'Something went wrong'), h('div.panel', { style: 'padding:16px' }, h('p', {}, 'Your reading is still saved on this device.'), h('button.btn.wide', { onclick: () => location.reload() }, 'Open again'), h('button.btn.q.wide', { style: 'margin-top:10px', onclick: saveFile }, 'Save backup file'), lastSnap() && h('button.btn.q.wide', { style: 'margin-top:10px', onclick: () => { undoLast(); location.reload(); } }, 'Undo the last big change')));
+  }
+}
+function draw(soft) {
   if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk|rt)$/.test(document.activeElement.id)) return;
   const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
   $('main').replaceChildren(...view.flat(9).filter(Boolean));

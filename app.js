@@ -435,7 +435,7 @@ function help() {
 }
 
 // ---------- daily reminder (the sender is in notifier/) ----------
-const PUSH = '';                   // address of the reminder service; empty hides everything about reminders
+const PUSH = 'https://daily-bread-notifier.playstatemates.workers.dev';   // the reminder service (code in notifier/); empty hides everything about reminders
 const rem = {
   key: 'daily-bread-reminder', busy: '', note: '',
   get st() { try { return { time: '07:00', ...JSON.parse(localStorage.getItem(this.key) || '{}') }; } catch { return { time: '07:00' }; } },

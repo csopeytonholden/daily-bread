@@ -105,7 +105,8 @@ async function saveFile() {
   const u = URL.createObjectURL(file), a = h('a', { href: u, download: file.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000);
 }
 let imp = null;                    // the backup being looked at: { text, r }
-function backupPanel(sure) {
+const undoBox = o => h('div.set', { style: 'padding-bottom:6px' }, h('b', {}, 'Undo'), h('p.note', {}, `${o.label}, ${new Date(o.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. This puts everything back to how it was just before.`), sure('Undo this', 'Tap again to go back', () => { undoLast(); imp = null; apply(); paint(); toast('Put back'); }));
+function backupPanel() {
   const look = text => { imp = { text, r: readBackup(text) }; paint(); $('impr')?.focus(); }, n = (x, one, many) => `${x} ${x === 1 ? one : many || one + 's'}`;
   const finish = (label, fn) => { if (!snap(label)) return toast('Not enough space to keep a safety copy, so nothing was changed'); fn(); imp = null; apply(); paint(); toast('Done. You can undo this below'); };
   const r = imp?.r, c = r?.c, o = lastSnap(), file = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', hidden: true, onchange: async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) return toast('That file is too large to be a backup'); look(await f.text()); } });
@@ -118,7 +119,7 @@ function backupPanel(sure) {
         h('button.btn.wide', { style: 'margin:0 0 8px', onclick: () => finish('Added a backup', () => { Object.assign(S, r.add); Object.keys(r.add).forEach(k => pend.add(groupOf(k))); planCache = {}; saveLocal(); push(); }) }, 'Add to what is here'),
         sure('Replace everything here', `Tap again: use only the backup (${n(r.total, 'reading')})`, () => finish('Replaced with a backup', () => setAll(r.all))),
         h('button.btn.q.wide', { onclick: () => { imp = null; paint(); } }, 'Cancel')])),
-    o && h('div.set', { style: 'padding-bottom:6px' }, h('b', {}, 'Undo'), h('p.note', {}, `${o.label}, ${new Date(o.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. This puts everything back to how it was just before.`), sure('Undo this', 'Tap again to go back', () => { undoLast(); imp = null; apply(); paint(); toast('Put back'); })))];
+    o && undoBox(o))];
 }
 let col = null, ready = false, busy = false, where = 'on this device', pend = new Set(), timer;
 const dirty = k => { saveLocal(); pend.add(groupOf(k)); clearTimeout(timer); timer = setTimeout(push, 700); };
@@ -236,7 +237,7 @@ function place() {
 const sure = (text, again, fn) => { let armed = false; const b = h('button.btn.q.wide', { style: 'margin:0 0 10px', onclick: () => { if (!armed) { armed = true; b.textContent = again; setTimeout(() => { armed = false; b.textContent = text; }, 4000); return; } fn(); paint(true); } }, text); return b; };
 
 // ---------- screens ----------
-let tab = { calendar: 'days' }[cfg('first')] || cfg('first'), month = null, calView = cfg('first') === 'calendar', sub = null, draft = null;
+let tab = { calendar: 'days' }[cfg('first')] || cfg('first'), week = null, month = null, picked = null, calView = cfg('first') === 'calendar', sub = null, draft = null;
 const TABS = [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'Days'], ['set', 'Settings']];
 const go = (t, s = null) => { tab = t; sub = s; paint(); scrollTo(0, 0); };
 const head = (title, line, right) => h('div.top', {}, h('div', {}, h('h1', {}, title), line && h('p', {}, line)), right);
@@ -276,57 +277,65 @@ const V = {
       sp && !here && h('button.btn.q.wide', { style: 'margin-top:10px', onclick: () => openReader({ b: sp.b, c: sp.c }, null) }, `Continue ${sp.name}`),
       h('p.onbg', { style: 'text-align:center' }, left.length ? `About ${mins(left)} minutes left, day ${st.T} of ${st.p.days}` : st.T < st.p.days ? 'Next: ' + refs(assigned(st, st.T + 1)) : 'You have reached the last day.')];
   },
-  days() {
-    const st = status(), p = st.p;
-    const seg = h('div.seg.onseg', {}, [['List', false], ['Month', true]].map(([t, v]) => h('button', { 'aria-pressed': calView === v, onclick: () => { calView = v; paint(); } }, t)));
-    if (!calView) return [head(p.name, `${p.days} days, ${pct(p)}% read`), h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, seg, h('button.btn.q', { onclick: () => $('now')?.scrollIntoView({ block: 'center' }) }, 'Go to today')),
-      h('div.panel.days', {}, p.byDay.slice(1).map((l, x) => { const d = x + 1, due = assigned(st, d), ex = due.slice(l.length), all = due.length && due.every(done); return h('button.day' + (all ? '.did' : '') + (d === st.T ? '.now' : ''), { id: d === st.T ? 'now' : null, onclick: () => go('days', { day: d }) }, h('small', {}, dayLabel(st, d)), refs(l) || 'Rest day', ex.length > 0 && h('em', {}, ' + ' + refs(ex))); }))];
-    month ||= st.now.slice(0, 7);
+  days() {                         // one week, or one month, at a time, so a whole year never has to be scrolled
+    const st = status(), p = st.p, weeks = Math.ceil(p.days / 7), home = Math.ceil(st.T / 7), short = { month: 'short', day: 'numeric' };
+    const row = d => {
+      const due = assigned(st, d), own = st.p.byDay[d].length, ex = due.slice(own), n = due.filter(done).length, all = due.length > 0 && n === due.length;
+      return h('button.day' + (all ? '.did' : '') + (d === st.T ? '.now' : ''), { id: d === st.T ? 'now' : null, onclick: () => go('days', { day: d }) },
+        h('span', {}, h('small', {}, (d === st.T ? 'Today, ' : '') + dayLabel(st, d)), refs(due.slice(0, own)) || 'Rest day', ex.length > 0 && h('em', {}, ' + ' + refs(ex))), all ? ic('check') : n > 0 ? h('b', {}, `${n} of ${due.length}`) : ic('next'));
+    };
+    const bar = (name, line, prev, next, away, back) => h('div.mon', {}, h('button.ck', { onclick: prev, disabled: !prev, 'aria-label': 'Earlier' }, ic('back')), h('div', {}, h('h2', {}, name), away ? h('button.link', { onclick: back }, 'Go to today') : h('small', {}, line)), h('button.ck', { onclick: next, disabled: !next, 'aria-label': 'Later' }, ic('next')));
+    const top = [head('Days', `${p.name}, ${pct(p)}% read`, h('div.seg.onseg', {}, [['Week', false], ['Month', true]].map(([t, v]) => h('button', { 'aria-pressed': calView === v, onclick: () => { calView = v; paint(); } }, t))))];
+    if (!calView) {
+      week = Math.max(1, Math.min(weeks, week || home)); const a = week * 7 - 6, z = Math.min(p.days, week * 7), mv = n => () => { week += n; paint(true); };
+      return [top, h('div.panel.days', {}, bar(`${fmt(dateOf(st, a), short)} – ${fmt(dateOf(st, z), short)}`, `Week ${week} of ${weeks}`, week > 1 && mv(-1), week < weeks && mv(1), week !== home, () => { week = null; paint(true); }), Array.from({ length: z - a + 1 }, (_, x) => row(a + x)))];
+    }
+    const nowM = st.now.slice(0, 7); month ||= nowM;
     const [y, m] = month.split('-').map(Number), lead = new Date(y, m - 1, 1).getDay(), len = new Date(y, m, 0).getDate();
-    const mv = n => { const d = new Date(y, m - 1 + n, 1); month = d.getFullYear() + '-' + pad(d.getMonth() + 1); paint(true); };
-    return [head(p.name, `${p.days} days, ${pct(p)}% read`), seg, h('div.panel', {}, h('div.mon', {}, h('button.ck', { onclick: () => mv(-1), 'aria-label': 'Previous month' }, ic('back')), h('h2', {}, new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })), h('button.ck', { onclick: () => mv(1), 'aria-label': 'Next month' }, ic('next'))),
+    const mv = n => () => { const d = new Date(y, m - 1 + n, 1); month = d.getFullYear() + '-' + pad(d.getMonth() + 1); picked = null; paint(true); };
+    const first = dateOf(st, 1).slice(0, 7), end = dateOf(st, p.days).slice(0, 7), sel = picked || (month === dateOf(st, st.T).slice(0, 7) ? st.T : null);
+    return [top, h('div.panel.days', {}, bar(new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), 'Tap a day to see its reading', (month > first || month > nowM) && mv(-1), (month < end || month < nowM) && mv(1), month !== nowM, () => { month = picked = null; paint(true); }),
       h('div.cal', {}, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => h('span', {}, x)), Array.from({ length: lead }, () => h('div')), Array.from({ length: len }, (_, x) => {
         const iso = month + '-' + pad(x + 1), d = gap(dateOf(st, 1), iso) + 1, ok = d >= 1 && d <= p.days, l = ok ? assigned(st, d) : [], n = l.filter(done).length;
-        return h('button' + (l.length && n === l.length ? '.did' : n ? '.part' : '') + (iso === st.now ? '.now' : '') + (ok ? '' : '.off'), { onclick: () => ok && go('days', { day: d }), 'aria-label': fmt(iso) + (ok ? ', day ' + d : '') }, String(x + 1)); })))];
+        return h('button' + (l.length && n === l.length ? '.did' : n ? '.part' : '') + (iso === st.now ? '.now' : '') + (ok ? '' : '.off') + (d === sel ? '.sel' : ''), { disabled: !ok, 'aria-pressed': d === sel, onclick: () => { picked = d; paint(true); }, 'aria-label': fmt(iso) + (ok ? ', day ' + d : '') }, String(x + 1)); })), sel && row(sel))];
   },
   day(d) {
     const st = status(), all = assigned(st, d), ex = all.slice(st.p.byDay[d].length), full = all.length > 0 && all.every(done);
-    return [h('button.btn.q', { onclick: () => { go('days'); $('now') && !calView && $('now').scrollIntoView({ block: 'center' }); }, style: 'margin-bottom:16px' }, 'Back to days'), head('Day ' + d, fmt(dateOf(st, d))),
+    return [h('button.btn.q', { onclick: () => go('days'), style: 'margin-bottom:16px' }, 'Back to days'), head('Day ' + d, fmt(dateOf(st, d))),
       h('div.panel', {}, all.map(i => itemRow(i, all, ex.includes(i) ? 'Catch-up from day ' + i.d : null)), !all.length && h('p', {}, 'Nothing scheduled.')),
       all.length > 0 && h('button.btn.wide', { onclick: () => { all.forEach(i => { if (!!done(i) === full) tick(i, !full); }); paint(true); } }, full ? 'Mark day unread' : 'Mark whole day read')];
   },
-  set() {
+  set(at) {                        // a short menu; each topic opens on its own page
     const st = status(), p = st.p;
     const pick = (k, label, opts, note) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, opts.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); paint(true); } }, t))), note && h('p.note', { style: 'margin-top:-6px' }, note));
     const voices = window.speechSynthesis ? speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)) : [];
     const looks = [['leather', 'Leather', '#38200f', '#f3e4c4'], ['clean', 'Clean', '#dfe3ec', '#fff'], ['night', 'Night', '#0e1524', '#2b3a61'], ['sunrise', 'Sunrise', '#1b5363', '#f7c65a']];
     const hl = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).length;
-    return [head('Settings', `Saved ${where}`),
-      h('h2.sect', {}, 'Plan'), h('div.panel', {},
-        h('div.set', {}, h('b', {}, 'Reading plan'), h('div.seg', {}, [{ id: 'mch', name: 'M’Cheyne' }, ...customs()].map(x => h('button', { 'aria-pressed': p.id === x.id, onclick: () => { put('s:plan', x.id); paint(true); } }, x.name))), h('div', { style: 'display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap' }, h('button.btn', { onclick: () => { draft = structuredClone({ ...STARTERS[0], id: null }); go('set', { builder: 1 }); } }, 'Build my own plan'), p.id !== 'mch' && h('button.btn.q', { onclick: () => { draft = editable(S['p:' + p.id][0], p.id); go('set', { builder: 1 }); } }, 'Edit this plan'))),
+    const s = rem.st, looks1 = looks.find(x => x[0] === cfg('look')), reader = READERS.find(x => x[0] === cfg('reader'))[1], n = p.items.filter(done).length, o = lastSnap();
+    const pages = {
+      plan: ['Reading plan', p.name, () => h('div.panel', {}, h('div.set', {}, h('b', {}, 'Reading plan'), h('div.seg', {}, [{ id: 'mch', name: 'M’Cheyne' }, ...customs()].map(x => h('button', { 'aria-pressed': p.id === x.id, onclick: () => { put('s:plan', x.id); paint(true); } }, x.name))), h('div', { style: 'display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap' }, h('button.btn', { onclick: () => { draft = structuredClone({ ...STARTERS[0], id: null }); go('set', { builder: 1 }); } }, 'Build my own plan'), p.id !== 'mch' && h('button.btn.q', { onclick: () => { draft = editable(S['p:' + p.id][0], p.id); go('set', { builder: 1 }); } }, 'Edit this plan'))),
         h('div.set', {}, h('label', { for: 'start' }, 'Start date'), h('input', { id: 'start', type: 'date', value: st.start, onchange: e => { if (e.target.value) { put('s:start:' + p.id, e.target.value); paint(true); } } })),
         pick('missed', 'If I miss a day', [['spread', 'Spread it out'], ['owe', 'Show what I owe'], ['slide', 'Slide the plan']], { spread: 'Missed chapters are shared over the days left, so you still finish on time.', owe: 'Every missed chapter shows on Today until it is read.', slide: 'The plan waits for you and the finish date moves.' }[cfg('missed')]),
-        h('p.note', {}, 'You finish ' + fmt(dateOf(st, p.days), { month: 'long', day: 'numeric', year: 'numeric' }) + '.')),
-      remPanel(),
-      h('h2.sect', {}, 'Look'), h('div.panel', {},
-        h('div.set', {}, h('label', { for: 'nm' }, 'App name'), h('input', { id: 'nm', value: cfg('name'), maxlength: 24, onchange: e => { put('s:name', e.target.value.trim() || DEF.name); apply(); } })),
+        h('p.note', {}, 'You finish ' + fmt(dateOf(st, p.days), { month: 'long', day: 'numeric', year: 'numeric' }) + '.'))],
+      rem: remPanel().length > 0 && ['Daily reminder', s.on ? clock(s.time) : 'Off', () => remPanel().slice(1)],
+      listen: ['Listening', reader, () => h('div.panel', {}, pick('reader', 'Who reads aloud', READERS), h('div.set', {}, h('label', { for: 'rate' }, 'Read-aloud speed'), h('input', { id: 'rate', type: 'range', min: .7, max: 1.5, step: .1, value: cfg('rate'), onchange: e => put('s:rate', +e.target.value) })),
+        voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Phone voice, when used'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
+        pick('auto', 'After a chapter is read aloud', [['on', 'Tick it and keep going'], ['off', 'Stop']]))],
+      read: ['Reading page', 'Text size, verses, swipes', () => h('div.panel', {}, readOpts(pick).slice(0, 3), pick('swipe', 'Swipes while reading', [['on', 'On'], ['off', 'Off']], 'Swipe right to go back. Swipe left to listen from the top of the screen.'),
+        h('button.btn.q', { style: 'margin:12px 0 14px', onclick: () => swipeTips(true) }, 'Show me how'))],
+      look: ['Look', looks1[1], () => h('div.panel', {}, h('div.set', {}, h('label', { for: 'nm' }, 'App name'), h('input', { id: 'nm', value: cfg('name'), maxlength: 24, onchange: e => { put('s:name', e.target.value.trim() || DEF.name); apply(); } })),
         h('div.set', {}, h('b', {}, 'Theme'), h('div.looks', {}, looks.map(([v, t, a, b]) => h('button', { 'aria-pressed': cfg('look') === v, onclick: () => { put('s:look', v); put('s:accent', ''); apply(); paint(true); } }, h('i', { style: `background:${a};--pp:${b}` }), t)))),
         h('div.set', {}, h('b', {}, 'Accent color'), h('div.sw', {}, ['', '#8a2b22', '#2c5c9a', '#2f6b4a', '#6a3f86', '#9a5410', '#333333'].map(c => h('button', { 'aria-label': c ? 'Accent ' + c : 'Theme color', 'aria-pressed': cfg('accent') === c, style: c ? 'background:' + c : 'background:conic-gradient(#8a2b22,#9a5410,#2f6b4a,#2c5c9a,#6a3f86,#8a2b22)', onclick: () => { put('s:accent', c); apply(); paint(true); } })))),
-        pick('first', 'Open to', [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'List'], ['calendar', 'Calendar']]),
-        pick('label', 'Day titles', [['both', 'Day and date'], ['day', 'Day only'], ['date', 'Date only']])),
-      h('h2.sect', {}, 'Reading'), h('div.panel', {}, readOpts(pick),
-        h('div.set', {}, h('label', { for: 'rate' }, 'Read-aloud speed'), h('input', { id: 'rate', type: 'range', min: .7, max: 1.5, step: .1, value: cfg('rate'), onchange: e => put('s:rate', +e.target.value) })),
-        voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Phone voice, when used'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
-        pick('auto', 'After a chapter is read aloud', [['on', 'Tick it and keep going'], ['off', 'Stop']]),
-        pick('swipe', 'Swipes while reading', [['on', 'On'], ['off', 'Off']], 'Swipe right to go back. Swipe left to listen from the top of the screen.'),
-        h('button.btn.q', { style: 'margin-bottom:14px', onclick: () => swipeTips(true) }, 'Show me how'),
-        h('div.set', { style: 'border-top:1px solid var(--line)' }, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
-      h('h2.sect', {}, 'Progress'), h('div.panel', { style: 'padding-top:16px' },
-        h('p.note', { style: 'margin-top:0' }, `${p.items.filter(done).length} of ${p.items.length} readings done.`),
+        pick('first', 'Open to', [['shelf', 'Shelf'], ['today', 'Today'], ['days', 'Week'], ['calendar', 'Month']]),
+        pick('label', 'Day titles', [['both', 'Day and date'], ['day', 'Day only'], ['date', 'Date only']]))],
+      hl: ['Highlights', hl ? String(hl) : 'None yet'],
+      prog: ['Progress', `${n} of ${p.items.length} readings`, () => [h('div.panel', { style: 'padding-top:16px' }, h('p.note', { style: 'margin-top:0' }, `${p.items.filter(done).length} of ${p.items.length} readings done.`),
         sure('Mark read up to yesterday', 'Tap again to mark them all', () => { snap('Marked read up to yesterday'); p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); }); }),
         sure('Mark all unread', 'Tap again to clear this plan', () => { snap('Marked all unread'); p.items.forEach(i => { if (done(i)) put(i.k, null); }); }),
-        sure('Start over from today', 'Tap again to restart', () => { snap('Started over'); p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })),
-      backupPanel(sure)];
+        sure('Start over from today', 'Tap again to restart', () => { snap('Started over'); p.items.forEach(i => { if (done(i)) put(i.k, null); }); put('s:start:' + p.id, today()); })), o && h('div.panel', {}, undoBox(o))]],
+      back: ['Backup', 'Save or move your copy', () => backupPanel().slice(1)] };
+    if (at && pages[at]) return [h('button.btn.q', { onclick: () => go('set'), style: 'margin-bottom:16px' }, 'Back to settings'), head(pages[at][0]), pages[at][2]()];
+    return [head('Settings', `Saved ${where}`), h('div.panel.menu', {}, Object.entries(pages).filter(x => x[1]).map(([k, [t, line]]) => h('button', { onclick: () => go('set', k === 'hl' ? { hl: 1 } : { sec: k }) }, h('b', {}, t), h('small', {}, line), ic('next'))))];
   },
   hl() {
     const l = Object.keys(S).filter(k => k.startsWith('h:') && S[k][0]).map(k => k.slice(2).split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
@@ -342,7 +351,7 @@ const V = {
       const was = mv.map(([a]) => S[a][0]); mv.forEach(([a, z]) => z !== a && put(a, null)); mv.forEach(([a, z], n) => z && z !== a && put(z, was[n]));
       put('p:' + id, next); if (!d.id) put('s:start:' + id, today()); put('s:plan', id); planCache = {}; draft = null; go('today'); toast(old ? 'Plan saved' : 'Plan started');
     };
-    return [h('button.btn.q', { onclick: () => go('set'), style: 'margin-bottom:16px' }, 'Cancel'), head(d.id ? 'Edit plan' : 'Build a plan', 'Each part is read a little every day'),
+    return [h('button.btn.q', { onclick: () => go('set', { sec: 'plan' }), style: 'margin-bottom:16px' }, 'Cancel'), head(d.id ? 'Edit plan' : 'Build a plan', 'Each part is read a little every day'),
       !d.id && h('div.panel', {}, h('div.set', {}, h('b', {}, 'Start from'), h('div.seg', {}, STARTERS.map(s => h('button', { 'aria-pressed': d.name === s.name, onclick: () => { draft = structuredClone({ ...s, id: null }); re(); } }, s.name))))),
       h('div.panel', {}, h('div.set', {}, h('label', { for: 'pn' }, 'Plan name'), h('input', { id: 'pn', value: d.name, maxlength: 30, oninput: e => d.name = e.target.value })), h('div.set', {}, h('label', { for: 'pd' }, 'Days to finish'), h('input', { id: 'pd', type: 'number', inputmode: 'numeric', min: 1, max: 1100, value: d.days, onchange: e => { d.days = Math.max(1, Math.min(1100, Math.round(+e.target.value) || 365)); re(); } }))),
       d.tracks.map((t, ti) => h('div.panel', { style: 'padding-top:14px' }, h('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, h('h2', { style: 'font-size:24px' }, 'Part ' + (ti + 1)), d.tracks.length > 1 && h('button.btn.q', { onclick: () => { d.tracks.splice(ti, 1); re(); } }, 'Remove')),
@@ -352,9 +361,9 @@ const V = {
         h('div.set', {}, h('b', {}, 'Times through'), h('div.seg', {}, [1, 2, 3, 4, 6, 12].map(x => h('button', { 'aria-pressed': t.x === x, onclick: () => { t.x = x; re(); } }, String(x))))))),
       d.tracks.length < 6 && h('button.btn.q.wide', { style: 'margin-bottom:16px', onclick: () => { d.tracks.push({ b: [], x: 1 }); re(); } }, 'Add another part'),
       h('div.panel', { style: 'padding:14px 16px' }, good ? [h('b', {}, `About ${avg} minutes a day`), h('br'), 'Day 1: ' + (refs(items.filter(i => i.d === 1)) || 'rest day')] : 'Every part needs at least one book.'),
-      lost > 0 && h('p.onbg', { role: 'status' }, `${lost} finished ${lost === 1 ? 'reading is' : 'readings are'} no longer in this plan and will not count. You can undo this in Settings.`),
+      lost > 0 && h('p.onbg', { role: 'status' }, `${lost} finished ${lost === 1 ? 'reading is' : 'readings are'} no longer in this plan and will not count. You can undo this in Settings, under Progress.`),
       !good ? h('button.btn.wide', { onclick: () => toast('Every part needs at least one book') }, d.id ? 'Save plan' : 'Save and start today') : lost ? sure('Save plan', 'Tap again to save anyway', save) : h('button.btn.wide', { onclick: save }, d.id ? 'Save plan' : 'Save and start today'),
-      d.id && h('div', { style: 'margin-top:10px' }, sure('Delete this plan', 'Tap again to delete it', () => { snap(`Deleted “${old.name}”`); put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set'); toast('Plan deleted. You can undo this in Settings'); }))];
+      d.id && h('div', { style: 'margin-top:10px' }, sure('Delete this plan', 'Tap again to delete it', () => { snap(`Deleted “${old.name}”`); put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set', { sec: 'prog' }); toast('Plan deleted. You can undo this below'); }))];
   }
 };
 const readOpts = pick => [
@@ -377,10 +386,10 @@ function paint(soft) {
 }
 function draw(soft) {
   if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk|rt)$/.test(document.activeElement.id)) return;
-  const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
+  const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.sec ? V.set(sub.sec) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
   const at = document.activeElement, box = at?.closest?.('#main,#nav'), all = b => [...b.querySelectorAll('button,input,select,summary')], spot = box ? all(box).indexOf(at) : -1;
   $('main').replaceChildren(...view.flat(9).filter(Boolean));
-  $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
+  $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => { week = month = picked = null; go(t); } }, ic(t), n)));
   if (soft && spot >= 0 && !box.inert) all(box)[spot]?.focus({ preventScroll: true });    // a redraw must not lose a keyboard's place
   const st = status(), list = assigned(st), left = list.filter(i => !done(i)), sp = place(), here = sp && left.includes(sp.item), show = tab === 'shelf' && !sub;
   $('strip').hidden = !show; rem.later();
@@ -748,15 +757,15 @@ function remAsk() {                // asks once, the first time the app is opene
 apply();
 const h0 = window.claude?.hot?.data; if (h0?.tab) { tab = h0.tab; draft = h0.draft || null; if (draft) sub = { builder: 1 }; }
 window.claude?.hot?.snapshot?.(() => ({ tab, draft }));
-paint(); if (tab === 'days' && !calView) $('now')?.scrollIntoView({ block: 'center' });
+paint();
 connect().catch(() => {});
 const toToday = () => { if (location.hash === '#today') history.replaceState(null, '', location.pathname); $('ask')?.remove(); if (R) closeReader(); go('today'); };
 if (location.hash === '#today' && !window.claude) toToday();
 navigator.serviceWorker?.addEventListener('message', e => e.data === 'today' && toToday());
-remAsk(); setTimeout(() => rem.sync().then(() => tab === 'set' && !sub && paint(true)).catch(() => {}), 1500);
+remAsk(); setTimeout(() => rem.sync().then(() => tab === 'set' && (!sub || sub.sec === 'rem') && paint(true)).catch(() => {}), 1500);
 try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch {}
 let seenDay = today();
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else { keep(); push(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); week = month = picked = null; if (!R) paint(); } } else { keep(); push(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('tips')) { e.preventDefault(); $('tips').querySelector('.btn').click(); } else if (e.key === 'Escape' && R) { e.preventDefault(); opts ? showOpts(false) : closeReader(); } });
 // Updates: look for a new version on opening and on coming back to the app, then switch to it unless someone is reading.
 if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) {

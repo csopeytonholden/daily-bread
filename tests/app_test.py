@@ -24,6 +24,7 @@ def app(b, st=None, now='2027-01-02T12:00:00-06:00', inst=False, tz='America/Chi
     g.goto(U); return g
 X = lambda g, js: g.evaluate('s=>X(s)', js)
 nav = lambda g, t: g.click(f'nav button:has-text("{t}")')
+def page(g, t): nav(g, 'Settings'); g.click(f'.menu button:has-text("{t}")')
 saved = lambda g: json.loads(g.evaluate(f"localStorage.getItem('{K}')"))
 start = lambda d, **k: {'s:start:mch': [d, 5], **{'s:' + a.replace('_', ':'): [v, 5] for a, v in k.items()}}
 done = lambda day, when, parts=range(4): {f'd:mch:{day}.{t}.0': [when, 9] for t in parts}
@@ -32,7 +33,7 @@ with sync_playwright() as p:
     b = p.chromium.launch()
     # ---- bringing in a backup ----
     g = app(b, {**start('2027-01-01'), **done(1, '2027-01-01'), 'h:0.1.1': [2, 5]}); before = saved(g)
-    def check(code): nav(g, 'Settings'); g.fill('#bk', code if isinstance(code, str) else json.dumps(code)); g.click('text=Check this code'); return g.inner_text('#impr')
+    def check(code): page(g, 'Backup'); g.fill('#bk', code if isinstance(code, str) else json.dumps(code)); g.click('text=Check this code'); return g.inner_text('#impr')
     broken = {'not JSON': '{"d:mch', 'a list': '[]', 'nothing of ours': '{"a":1}', 'plan with no parts': {'p:c1': [{'name': 'x', 'days': 3}, 5], 's:plan': ['c1', 5]}, 'plan of 9999 days': {'p:c1': [{**PLAN, 'days': 9999}, 5]}, 'plan with book 70': {'p:c1': [{'name': 'x', 'days': 3, 'tracks': [{'b': [70], 'x': 1}]}, 5]}, 'plan repeated a million times': {'p:c1': [{'name': 'x', 'days': 3, 'tracks': [{'b': [1], 'x': 1000000}]}, 5]},
         'verse that does not exist': {'h:0.1.99': [1, 5]}, 'highlight color 9': {'h:0.1.1': [9, 5]}, 'February 31': {'s:start:mch': ['2027-02-31', 5]}, 'text as a time': {'d:mch:2.0.0': ['2027-01-02', 'soon']}, 'bad theme': {'s:look': ['<b>', 5]}, 'size as text': {'s:size': ['20', 5]}, 'reading date of 5': {'d:mch:2.0.0': [5, 5]}}
     for n, c in broken.items():
@@ -47,7 +48,7 @@ with sync_playwright() as p:
     g.click('text=Undo this'); g.click('text=Tap again to go back'); T('replace can be undone', saved(g)['d:mch:1.0.0'][0] == '2027-01-01')
     with g.expect_download() as d: g.click('text=Save backup file')
     f = json.loads(pathlib.Path(d.value.path()).read_text()); T('backup file holds everything', f['data']['d:mch:1.0.0'][0] == '2027-01-01' and d.value.suggested_filename == 'Daily-Bread-backup-2027-01-02.json')
-    n = app(b); nav(n, 'Settings'); n.set_input_files('input[type=file]', d.value.path()); n.click('text=Add to what is here'); T('backup file restores on a new device', X(n, "plan().items.filter(done).length") == 4 and X(n, "startOf('mch')") == '2027-01-01')
+    n = app(b); page(n, 'Backup'); n.set_input_files('input[type=file]', d.value.path()); n.click('text=Add to what is here'); T('backup file restores on a new device', X(n, "plan().items.filter(done).length") == 4 and X(n, "startOf('mch')") == '2027-01-01')
     # ---- opening with damaged data ----
     for n, c in {'broken plan': {**start('2027-01-01'), **done(1, '2027-01-01'), 'p:c1': [{'name': 'x', 'days': 3}, 5], 's:plan': ['c1', 5]}, 'half a file': '{"d:mch:1.0', 'null': 'null'}.items():
         g = app(b, c); nav(g, 'Today'); T('opens with damaged data: ' + n, g.locator('main .ck').count() >= 4 and (c == 'null' or n == 'null' or g.evaluate(f"!!localStorage.getItem('{K}-set-aside')")))
@@ -62,6 +63,14 @@ with sync_playwright() as p:
     ok = X(g, """(()=>{ const out=[]; for (const start of ['2026-12-25','2026-06-01','2026-01-10','2027-01-01','2027-02-01']) for (const seed of [1,2,3]) { S={'s:start:mch':[start,5]}; let r=seed; plan().items.forEach(i=>{ r=r*16807%2147483647; if(r%3===0 && i.d<200) S[i.k]=['2026-12-30',5]; });
       const st=status(), seen={}; for(let d=st.T; d<=st.p.days; d++) assigned(st,d).forEach(i=>seen[i.k]=(seen[i.k]||0)+1);
       const owed=st.p.items.filter(i=>!done(i)); out.push(owed.every(i=>seen[i.k]===1) && Object.values(seen).every(n=>n===1)); } return out.every(Boolean); })()"""); T('sharing missed chapters never skips or repeats one', ok)
+    # ---- Days a week or a month at a time, Settings as a menu ----
+    g = app(b, start('2026-12-25')); nav(g, 'Days'); m = lambda: g.inner_text('main'); T('opens on the week that holds today', g.locator('.day').count() == 7 and 'Week 2 of 53' in m() and g.locator('#now').count() == 1, m())
+    g.click('[aria-label=Later]'); T('next week, with a way back', 'Day 15' in m() and 'Go to today' in m()); g.click('text=Go to today'); T('back to today', g.locator('#now').count() == 1); g.click('[aria-label=Earlier]'); T('no week before the first', g.locator('[aria-label=Earlier][disabled]').count() == 1); g.click('.day >> nth=2'); T('a day opens', 'Day 3' in m()); g.click('text=Back to days'); T('and goes back to the same week', 'Day 1' in m() and g.locator('#now').count() == 0)
+    g.click('text=Month'); T('month opens with today’s reading under it', 'Day 9' in g.inner_text('.day')); g.click('.cal button:text-is("20")'); T('tapping a date shows its reading', 'Day 27' in g.inner_text('.day'), g.inner_text('.day')); g.click('.day'); T('and tapping that opens it', g.locator('.row').count() >= 4 and 'Day 27' in m()); nav(g, 'Days'); T('the tab always starts at today', 'Day 9' in g.inner_text('.day'))
+    X(g, "calView=false,week=99,paint(),1"); T('the last week ends on day 365', g.locator('.day').count() == 1 and 'Day 365' in m()); nav(g, 'Settings'); T('Settings fits one screen', g.evaluate("document.querySelector('.menu').getBoundingClientRect().bottom < innerHeight - 90"))
+    for t, want in {'Reading plan': 'Start date', 'Listening': 'Who reads aloud', 'Reading page': 'Text size', 'Look': 'Theme', 'Highlights': 'Tap a verse while reading', 'Progress': 'Mark all unread', 'Backup': 'Save backup file'}.items(): page(g, t); ok = want in m(); g.click('text=Back to settings'); T('settings page: ' + t, ok and g.locator('.menu').count() == 1)
+    page(g, 'Look'); g.click('text=Night'); T('a choice stays on its page', g.evaluate("document.documentElement.dataset.look") == 'night' and 'Accent color' in m()); page(g, 'Listening'); g.click('text=Elijah'); nav(g, 'Settings'); T('the menu shows the choice', 'Elijah' in m() and 'Night' in m())
+    page(g, 'Progress'); g.click('text=Mark read up to yesterday'); g.click('text=Tap again to mark them all'); T('mark up to yesterday', X(g, 'status().late.length') == 0); g.click('text=Undo this'); g.click('text=Tap again to go back'); T('and undo it on the same page', X(g, 'status().late.length') > 30)
     # ---- what the reminder will say ----
     LINES = "(async()=>{ Object.defineProperty(rem,'able',{get:()=>true}); rem.put({on:true}); await rem.outline(); return (await (await caches.open('db-next')).match('next.json')).json(); })()"
     for mode in ['spread', 'owe', 'slide']:
@@ -75,7 +84,7 @@ with sync_playwright() as p:
     FAKE = """window.log=[]; window.net=true; window.slow=null; let sub=null; const mk=()=>({endpoint:'https://x/1',options:{applicationServerKey:new Uint8Array([4]).buffer},toJSON(){return{endpoint:this.endpoint,keys:{p256dh:'a',auth:'b'}}},async unsubscribe(){sub=null;return true}});
       Object.defineProperty(navigator.serviceWorker,'ready',{get:async()=>({pushManager:{getSubscription:async()=>sub,subscribe:async()=>sub=mk()}})}); Object.defineProperty(rem,'able',{get:()=>true}); Object.defineProperty(rem,'home',{get:()=>true}); Object.defineProperty(Notification,'permission',{get:()=>'granted'}); Notification.requestPermission=async()=>'granted';
       rem.call=async(p,b)=>{ if(!window.net) throw 0; if(p==='/key') return {key:'BA'}; if(window.slow) await window.slow; log.push(p+(b&&b.time?' '+b.time:'')); return {}; }; window.has=()=>!!sub; rem.put({asked:true}); 1"""
-    def rem(): g = app(b, start('2027-01-01'), inst=True); g.clock.run_for(3000); X(g, FAKE); nav(g, 'Settings'); g.click('#rem >> text=On'); g.wait_for_function("document.getElementById('rn').textContent.startsWith('Saved')"); return g
+    def rem(): g = app(b, start('2027-01-01'), inst=True); g.clock.run_for(3000); X(g, FAKE); page(g, 'Daily reminder'); g.click('#rem >> text=On'); g.wait_for_function("document.getElementById('rn').textContent.startsWith('Saved')"); return g
     L = lambda g: g.evaluate('log'); note = lambda g: g.inner_text('#rn')
     g = rem(); T('turning on', L(g) == ['/on 07:00']); g.fill('#rt', '08:15'); T('says it is saving', 'Saving' in note(g)); g.click('#rem >> text=Off'); g.clock.run_for(3000); g.wait_for_timeout(200)
     T('off beats a waiting time change', L(g)[-1] == '/off' and not any('08:15' in x for x in L(g)) and not g.evaluate('has()') and 'are off' in note(g), (L(g), note(g)))
@@ -110,10 +119,10 @@ with sync_playwright() as p:
     old = {**start('2027-01-01'), 'p:c1': [PLAN, 5], 's:plan': ['c1', 5], 's:start:c1': ['2027-01-01', 5], 'd:c1:64.1.1': ['2027-01-01', 5], 'd:c1:64.1.3': ['2027-01-02', 5]}
     DONE = "plan().items.filter(done).map(i=>i.t+':'+i.b+'.'+i.c+':'+(i.r??''))"
     g = app(b, old); T('older plans open with the same ticks', X(g, DONE) == ['0:64.1:0', '1:64.1:0'], X(g, DONE))
-    nav(g, 'Settings'); g.click('text=Edit this plan'); g.fill('#pd', '20'); g.press('#pd', 'Tab'); g.click('text=Save plan'); T('editing the days keeps every tick', X(g, DONE) == ['0:64.1:0', '1:64.1:0'] and X(g, 'plan().days') == 20, X(g, DONE))
-    nav(g, 'Settings'); g.click('text=Edit this plan'); g.click('text=Remove >> nth=0'); T('warns about finished readings that go', '1 finished reading is' in g.inner_text('main')); g.click('text=Save plan'); g.click('text=Tap again to save anyway'); T('removing a part does not move ticks', X(g, DONE) == ['0:64.1:0'] and X(g, 'plan().items.filter(done)[0].k').endswith('-0'), X(g, DONE))
-    nav(g, 'Settings'); g.click('text=Undo this'); g.click('text=Tap again to go back'); T('an edit can be undone', len(X(g, DONE)) == 2, X(g, DONE))
-    nav(g, 'Settings'); g.click('text=Edit this plan'); g.click('text=Delete this plan'); T('deleting asks first', X(g, 'plan().id') == 'c1'); g.click('text=Tap again to delete it'); T('deleted', X(g, 'plan().id') == 'mch'); g.click('text=Undo this'); g.click('text=Tap again to go back'); T('and brought back with its ticks', X(g, 'plan().id') == 'c1' and len(X(g, DONE)) == 2)
+    page(g, 'Reading plan'); g.click('text=Edit this plan'); g.fill('#pd', '20'); g.press('#pd', 'Tab'); g.click('text=Save plan'); T('editing the days keeps every tick', X(g, DONE) == ['0:64.1:0', '1:64.1:0'] and X(g, 'plan().days') == 20, X(g, DONE))
+    page(g, 'Reading plan'); g.click('text=Edit this plan'); g.click('text=Remove >> nth=0'); T('warns about finished readings that go', '1 finished reading is' in g.inner_text('main')); g.click('text=Save plan'); g.click('text=Tap again to save anyway'); T('removing a part does not move ticks', X(g, DONE) == ['0:64.1:0'] and X(g, 'plan().items.filter(done)[0].k').endswith('-0'), X(g, DONE))
+    page(g, 'Progress'); g.click('text=Undo this'); g.click('text=Tap again to go back'); T('an edit can be undone', len(X(g, DONE)) == 2, X(g, DONE))
+    page(g, 'Reading plan'); g.click('text=Edit this plan'); g.click('text=Delete this plan'); T('deleting asks first', X(g, 'plan().id') == 'c1'); g.click('text=Tap again to delete it'); T('deleted', X(g, 'plan().id') == 'mch'); g.click('text=Undo this'); g.click('text=Tap again to go back'); T('and brought back with its ticks', X(g, 'plan().id') == 'c1' and len(X(g, DONE)) == 2)
     g = app(b, {**start('2027-01-01'), 'p:c2': [{'name': 'Rest', 'days': 10, 'tracks': [{'b': [64], 'x': 1}]}, 5], 's:plan': ['c2', 5], 's:start:c2': ['2027-01-01', 5]}); nav(g, 'Today'); r = X(g, 'plan().byDay.slice(1).filter(l=>l.length).length'); T('a plan with rest days works', r == 1 and ('No new chapters today' in g.inner_text('main')))
     # ---- dates ----
     for iso, want in {'2027-03-14T03:30:00-05:00': 73, '2027-11-07T01:30:00-06:00': 311, '2027-12-31T23:59:00-06:00': 365, '2028-01-01T00:01:00-06:00': 365}.items(): g = app(b, start('2027-01-01'), now=iso); T('day number on ' + iso[:10], X(g, 'status().T') == want, X(g, 'status().T')); g.close()
@@ -130,7 +139,7 @@ with sync_playwright() as p:
     nav(g, 'Today'); g.locator('.ck').nth(1).focus(); g.keyboard.press('Space'); T('ticking keeps the keyboard’s place', g.evaluate("[...document.querySelectorAll('.ck')].indexOf(document.activeElement)") == 1 and g.locator('.ck[aria-checked=true]').count() == 1)
     for w in (320, 390, 1280):
         g = app(b, start('2026-12-25'), w=w); over = []
-        for t in ('Shelf', 'Today', 'Days', 'Settings'): nav(g, t); over += [t] if g.evaluate('document.documentElement.scrollWidth>innerWidth') else []
+        for t in ('Shelf', 'Today', 'Days', 'Settings', 'Reading plan', 'Listening', 'Reading page', 'Look', 'Progress', 'Backup', 'month'): (nav(g, t) if t in ('Shelf', 'Today', 'Days', 'Settings') else (nav(g, 'Days'), g.click('text=Month')) if t == 'month' else page(g, t)); over += [t] if g.evaluate('document.documentElement.scrollWidth>innerWidth') else []
         T(f'nothing runs off a {w}-wide screen', not over, over)
     T('no errors on any page', not errs, errs); b.close()
 print(f'{good} passed, {bad} failed'); raise SystemExit(bad > 0)

@@ -370,8 +370,10 @@ function paint(soft) {
 function draw(soft) {
   if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk|rt)$/.test(document.activeElement.id)) return;
   const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
+  const at = document.activeElement, box = at?.closest?.('#main,#nav'), all = b => [...b.querySelectorAll('button,input,select,summary')], spot = box ? all(box).indexOf(at) : -1;
   $('main').replaceChildren(...view.flat(9).filter(Boolean));
   $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
+  if (soft && spot >= 0 && !box.inert) all(box)[spot]?.focus({ preventScroll: true });    // a redraw must not lose a keyboard's place
   const st = status(), list = assigned(st), left = list.filter(i => !done(i)), show = tab === 'shelf' && !sub;
   $('strip').hidden = !show; rem.later();
   if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${list.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
@@ -394,25 +396,29 @@ async function openReader(i, list, at) {
   say.stop(); rec.prime();
   if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
   R = { i, list, heard: new Set() }; sel = null; opts = false;
-  const box = $('reader'); box.hidden = false;
-  box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: () => opts ? showOpts(false) : closeReader() }, ic('back')), h('h2', {}, ref(i)),
+  const box = $('reader'); box.hidden = false; ['main', 'strip', 'nav'].forEach(x => $(x).inert = true);
+  box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: () => opts ? showOpts(false) : closeReader() }, ic('back')), h('h2', { id: 'rh', tabindex: -1 }, ref(i)),
     h('button.lab', { id: 'aa', 'aria-expanded': false, onclick: () => showOpts(!opts) }, ic('aa'), 'Options'), h('button.lab', { id: 'pl', disabled: true, onclick: () => say.toggle() }, ic('play'), 'Listen')),
     h('div', { id: 'txt', 'aria-busy': true }, 'Opening…'), h('div.rb', { id: 'rb' }), h('div', { id: 'shade', hidden: true, onclick: () => showOpts(false) }), h('div', { id: 'ro', role: 'dialog', 'aria-label': 'Reading options', hidden: true }));
   box.onscroll = () => dock();
-  box.scrollTop = 0; apply(); bar();
+  box.scrollTop = 0; apply(); bar(); $('rh').focus({ preventScroll: true });
   const me = R; let d;
   try { d = await book(i.b); } catch { if (me === R) $('txt').setAttribute('aria-busy', false), $('txt').replaceChildren(h('p', { role: 'alert' }, 'This chapter could not load. Check your connection.'), h('button.btn', { onclick: () => openReader(i.k ? i.item : { b: i.b, c: i.c }, list) }, 'Try again')); return; }
   if (me !== R) return;
   const ch = d.c[i.c - 1], s = i.s || 1, e = i.e || ch.length; R.ch = ch; R.s = s; R.e = e;
-  $('txt').replaceChildren(h('h3', {}, ref(i)), s === 1 && d.t?.[i.c] ? h('p.pt', {}, d.t[i.c]) : '', ...ch.slice(s - 1, e).flatMap((t, x) => { const v = s + x; return [x && t[0] === '¶' ? h('span.br') : '', h('span.v', { id: 'v' + v, onclick: () => { sel = sel === v ? null : v; mark(); bar(); } }, h('sup', {}, String(v)), rich(t))]; }));
+  $('txt').replaceChildren(h('h3', {}, ref(i)), s === 1 && d.t?.[i.c] ? h('p.pt', {}, d.t[i.c]) : '', ...ch.slice(s - 1, e).flatMap((t, x) => { const v = s + x; return [x && t[0] === '¶' ? h('span.br') : '', h('span.v', { id: 'v' + v, tabindex: x ? -1 : 0, onclick: () => { sel = sel === v ? null : v; mark(); bar(); } }, h('sup', {}, String(v)), rich(t))]; }));
   $('txt').setAttribute('aria-busy', false); $('pl').disabled = false; bar();      // nothing can be ticked or played before the words are here
   mark(); if (at) { $('v' + at)?.scrollIntoView({ block: 'center' }); }
   swipeTips();
   const nx = nextItem(); if (nx) book(nx.b).catch(() => {});
 }
+$('reader').addEventListener('keydown', e => {          // with a keyboard: Tab reaches one verse, arrows move, Enter picks it
+  const v = e.target.closest?.('.v'); if (!v) return; const l = [...document.querySelectorAll('#txt .v')], to = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); v.click(); } else if (to) { const n = l[l.indexOf(v) + to]; if (n) { e.preventDefault(); v.tabIndex = -1; n.tabIndex = 0; n.focus(); } }
+});
 const nextItem = () => R?.list?.find(x => !done(x) && x.k !== R.i.item?.k);
 const mark = () => document.querySelectorAll('#txt .v').forEach(e => { const v = +e.id.slice(1), c = get(`h:${R.i.b}.${R.i.c}.${v}`, 0); e.className = 'v' + (c ? ' h' + c : '') + (v === sel ? ' on' : '') + (v === say.v ? ' say' : ''); });
-function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); paint(true); }
+function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); ['main', 'strip', 'nav'].forEach(x => $(x).inert = false); paint(true); if (document.activeElement === document.body) { const e = $('main').querySelector('h1'); if (e) { e.tabIndex = -1; e.focus({ preventScroll: true }); } } }
 function showOpts(on) {             // a sheet over the page, closed by Done, the dimmed page, Aa again or the back arrow
   opts = on; $('ro').hidden = $('shade').hidden = !on; $('aa').setAttribute('aria-expanded', on); if (on) { drawOpts(); $('ro').scrollTop = 0; } else $('aa').focus({ preventScroll: true });
 }

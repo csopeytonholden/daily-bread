@@ -264,9 +264,9 @@ function paint(soft) {
   const view = sub ? sub.book != null ? V.book(sub.book) : sub.day ? V.day(sub.day) : sub.hl ? V.hl() : sub.builder && draft ? V.builder() : V[tab]() : V[tab]();
   $('main').replaceChildren(...view.flat(9).filter(Boolean));
   $('nav').replaceChildren(...TABS.map(([t, n]) => h('button', { 'aria-current': tab === t ? 'page' : null, onclick: () => go(t) }, ic(t), n)));
-  const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), show = tab === 'shelf' && !sub;
+  const st = status(), list = [...st.own, ...st.catchup], left = list.filter(i => !done(i)), shown = st.catchup.some(i => !done(i)) ? list : st.own, show = tab === 'shelf' && !sub;
   $('strip').hidden = !show; rem.later();
-  if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${list.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
+  if (show) $('strip').replaceChildren(h('button', { onclick: () => left.length ? openReader(left[0], list) : go('today') }, h('span', {}, h('small', {}, left.length ? `Today, ${left.length} of ${shown.length} left` : 'Today'), left.length ? refs(left) : 'All done'), left.length ? h('i.btn', {}, 'Read') : ic('check')));
 }
 
 // ---------- reader ----------

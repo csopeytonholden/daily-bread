@@ -6,6 +6,7 @@ It follows M'Cheyne's one-year calendar, or a plan you build yourself.
 - `index.html`, `app.js`: the app
 - `data.js`: book names, chapter lengths and the M'Cheyne calendar
 - `kjv/`: the Bible text, one file per book (`{}` words of Christ, `[]` translators' added words)
+- `tests/`: `python tests/app_test.py` and `node tests/notifier.test.mjs`, run on GitHub with every change
 - `sw.js`: saves everything for offline use. Raise the number in `CACHE` whenever any file changes.
 
 Reading progress is stored only on each person's own device.

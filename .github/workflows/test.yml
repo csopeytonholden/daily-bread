@@ -1,0 +1,17 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+    paths: ['*.js', '*.html', 'kjv/**', 'notifier/**', 'tests/**', '.github/workflows/test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/notifier.test.mjs
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python tests/app_test.py

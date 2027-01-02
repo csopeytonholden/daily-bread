@@ -345,7 +345,7 @@ const V = {
       d.tracks.length < 6 && h('button.btn.q.wide', { style: 'margin-bottom:16px', onclick: () => { d.tracks.push({ b: [], x: 1 }); re(); } }, 'Add another part'),
       h('div.panel', { style: 'padding:14px 16px' }, good ? [h('b', {}, `About ${avg} minutes a day`), h('br'), 'Day 1: ' + (refs(items.filter(i => i.d === 1)) || 'rest day')] : 'Every part needs at least one book.'),
       lost > 0 && h('p.onbg', { role: 'status' }, `${lost} finished ${lost === 1 ? 'reading is' : 'readings are'} no longer in this plan and will not count. You can undo this in Settings.`),
-      !good ? h('button.btn.wide', { onclick: () => toast('Every part needs at least one book') }, 'Save plan') : lost ? sure('Save plan', 'Tap again to save anyway', save) : h('button.btn.wide', { onclick: save }, d.id ? 'Save plan' : 'Save and start today'),
+      !good ? h('button.btn.wide', { onclick: () => toast('Every part needs at least one book') }, d.id ? 'Save plan' : 'Save and start today') : lost ? sure('Save plan', 'Tap again to save anyway', save) : h('button.btn.wide', { onclick: save }, d.id ? 'Save plan' : 'Save and start today'),
       d.id && h('div', { style: 'margin-top:10px' }, sure('Delete this plan', 'Tap again to delete it', () => { snap(`Deleted “${old.name}”`); put('p:' + d.id, null); put('s:plan', 'mch'); planCache = {}; draft = null; go('set'); toast('Plan deleted. You can undo this in Settings'); }))];
   }
 };

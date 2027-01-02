@@ -610,26 +610,41 @@ const rem = {
     sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
     const j = sub.toJSON(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     await this.call('/on', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, time, tz });
-    this.put({ on: true, time, sig: [j.endpoint, time, tz].join(), at: Date.now() }); await this.outline();
+    this.put({ sig: [j.endpoint, time, tz].join(), at: Date.now() });
   },
   async on(time) {
     this.note = ''; let p = 'denied'; try { p = await Notification.requestPermission(); } catch {}
     if (p !== 'granted') { this.note = 'Notifications are blocked. In your phone’s Settings, find Daily Bread under Notifications, allow them, then try again.'; return false; }
-    try { await this.join(time); return true; } catch { this.note = 'Could not turn it on. Check your internet and try again.'; return false; }
+    clearTimeout(this.rt); this.put({ on: true, time }); if (await this.settle()) return true;
+    if (this.st.on) { this.put({ on: false }); await this.settle(); this.note = 'Could not turn it on. Check your internet and try again.'; } return false;
   },
+  // The newest choice always wins. What the person wants is written down first; one worker at a time then tells the
+  // sender, and starts over if the choice changed while it was waiting.
+  async leave() {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (!sub) return;
+    const told = await this.call('/off', { endpoint: sub.endpoint }).then(() => true, () => false);
+    if (!await sub.unsubscribe() && !told) throw 0;      // either one is enough to stop them
+  },
+  settle() {
+    this.turn = (this.turn || 0) + 1;
+    return this.run ||= (async () => {
+      let n, ok; this.put({ pending: true });
+      do { n = this.turn; const s = this.st; try { await (s.on ? this.join(s.time) : this.leave()); ok = true; } catch { ok = false; } } while (n !== this.turn);
+      this.run = null; if (ok) this.put({ pending: false }); if (this.st.on) await this.outline(); return ok;
+    })();
+  },
+  line() { const s = this.st; return this.busy || this.note || (s.on ? (s.pending ? `Not saved yet: ${clock(s.time)}. It will try again when you open the app with internet.` : `Saved. You will get the day’s reading at ${clock(s.time)}.`) : s.pending ? 'Off here, but not confirmed yet. It will try again when you open the app with internet.' : 'Reminders are off.'); },
   retime(t) {                      // phone time wheels report every step, so wait until the person settles on one
-    const say = x => { const e = $('rn'); if (e) e.textContent = x; }; say('Saving…'); clearTimeout(this.rt);
-    this.rt = setTimeout(() => this.join(t).then(() => say(`You will get the day’s reading at ${clock(t)}.`), () => say('Could not save the new time. Check your internet; it will try again next time you open the app.')), 900);
+    const show = x => { const e = $('rn'); if (e) e.textContent = x; }; clearTimeout(this.rt); this.put({ pending: true }); show('Saving…');
+    this.rt = setTimeout(() => { if (this.st.on) this.settle().then(() => show(this.line())); }, 900);
   },
-  async off() {
-    this.note = ''; this.put({ on: false });
-    try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) { await this.call('/off', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); } } catch {}
-  },
+  async off() { clearTimeout(this.rt); this.note = ''; this.put({ on: false }); await this.settle(); },
   async sync() {                   // on opening: keep the sender right after travel, a new phone address or a changed permission
-    const s = this.st; if (!this.able || !s.on) return;
-    if (Notification.permission !== 'granted') { this.put({ on: false }); return; }
+    const s = this.st; if (!this.able || this.run || (!s.on && !s.pending)) return;
+    if (!s.on) return this.settle();
+    if (Notification.permission !== 'granted') { this.put({ on: false }); return this.settle(); }
     const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(), sig = [sub?.endpoint, s.time, Intl.DateTimeFormat().resolvedOptions().timeZone].join();
-    if (!sub || sig !== s.sig || Date.now() - s.at > 3 * 864e5) await this.join(s.time); else await this.outline();
+    if (!sub || s.pending || sig !== s.sig || Date.now() - s.at > 3 * 864e5) await this.settle(); else await this.outline();
   },
   outline() {                      // leaves the coming readings on the phone, so the reminder can name them without telling the sender anything
     if (!this.able || !this.st.on || !window.caches) return;
@@ -654,7 +669,7 @@ function remPanel() {
   if (!rem.able || (!rem.home && /iPhone|iPad|iPod/.test(navigator.userAgent))) return [h('h2.sect', {}, 'Daily reminder'), h('div.panel', {}, h('p.note', {}, 'To get reminders, add Daily Bread to your Home Screen and open it from the icon.'))];
   return [h('h2.sect', {}, 'Daily reminder'), h('div.panel', { id: 'rem' },
     h('div.set', {}, h('b', {}, 'Notify me every day'), h('div.seg', {}, [[true, 'On'], [false, 'Off']].map(([v, t]) => h('button', { 'aria-pressed': !!s.on === v, onclick: () => !rem.busy && !!rem.st.on !== v && setRem(v, rem.st.time) }, t))),
-      h('p.note', { id: 'rn', style: 'margin-top:-6px', 'aria-live': 'polite' }, rem.busy || rem.note || (s.on ? `You will get the day’s reading at ${clock(s.time)}.` : 'Reminders are off.'))),
+      h('p.note', { id: 'rn', style: 'margin-top:-6px', 'aria-live': 'polite' }, rem.line())),
     h('div.set', {}, h('label', { for: 'rt' }, 'Time'), h('input', { id: 'rt', type: 'time', value: s.time, onchange: e => { const t = e.target.value.slice(0, 5); if (!t) return; rem.put({ time: t }); if (rem.st.on) rem.retime(t); } })),
     s.on && h('div.set', {}, h('button.btn.q', { style: 'margin-bottom:14px', onclick: async () => { try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); await rem.call('/test', { endpoint: sub.endpoint }); toast('Sent. It should arrive in a few seconds'); } catch (e) { toast(e === 429 ? 'Wait ten seconds, then try again' : 'Could not send a test. Turn it off and on'); } } }, 'Send me a test')))];
 }

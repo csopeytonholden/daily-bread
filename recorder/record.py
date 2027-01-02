@@ -23,8 +23,14 @@ def chapter(k,voice,b,c,out):
 
 def sh(*a,inp=None): return subprocess.run(a,input=inp,check=True,capture_output=True,text=True).stdout.strip()
 def tip():
-    try: sh('git','fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/audio:refs/remotes/origin/audio'); return sh('git','rev-parse','refs/remotes/origin/audio')
-    except subprocess.CalledProcessError: return None
+    """The newest commit on the audio branch. Two recorders share a checkout, so each uses its own name for it."""
+    mine=f'refs/recorder/{os.getpid()}'
+    for n in range(8):
+        try:
+            if not sh('git','ls-remote','origin','refs/heads/audio'): return None      # really not there yet
+            sh('git','fetch','-q','--depth','1','--filter=blob:none','--no-write-fetch-head','origin',f'+refs/heads/audio:{mine}'); return sh('git','rev-parse',mine)
+        except subprocess.CalledProcessError as e: print('fetch failed, trying again:',(e.stderr or '')[-200:],flush=True); time.sleep(random.uniform(2,8))
+    raise SystemExit('could not read the audio branch')                                  # never guess that nothing is done
 def done():
     t=tip(); return set(x[:-4] for x in sh('git','ls-tree','-r','--name-only',t).split() if x.endswith('.mp3')) if t else set()
 def publish(files):
@@ -52,7 +58,7 @@ def order():
     return [(v,b,c) for b,c in seen for v in VOICES]
 if __name__=='__main__':
     shard,shards,mins=map(int,sys.argv[1:4]); t0=time.time(); have=done(); todo=[x for x in order() if '%s/%d/%d'%x not in have][shard::shards]   # share out only what is left
-    print('to record',len(todo),flush=True)
+    print('finished already',len(have),'| to record',len(todo),flush=True)
     o=ort.SessionOptions(); o.intra_op_num_threads=int(os.environ.get('THREADS','2')); o.inter_op_num_threads=1
     k=Kokoro.from_session(ort.InferenceSession(f'{MODEL}/kokoro-v1.0.onnx',o,providers=['CPUExecutionProvider']),f'{MODEL}/voices-v1.0.bin')
     new=[]; last=time.time(); bad=0

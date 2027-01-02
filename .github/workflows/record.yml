@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 7        # leaves room for the website to publish
       matrix:
-        round: [1, 2, 3]     # later rounds pick up whatever is left, and end at once if nothing is
+        round: [1, 2]        # later rounds pick up whatever is left, and end at once if nothing is
         shard: [0, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
@@ -32,5 +32,6 @@ jobs:
           export MODEL="$RUNNER_TEMP"
           n=${{ matrix.shard }}
           python recorder/record.py $((n * 2)) 14 325 & a=$!
+          sleep 20
           python recorder/record.py $((n * 2 + 1)) 14 325 & b=$!
           r=0; wait $a || r=1; wait $b || r=1; exit $r

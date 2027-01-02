@@ -514,8 +514,8 @@ const rec = {                      // recorded chapters: fetched once, the last 
     if (this.el || cfg('swipe') !== 'on' || !navigator.audioSession) return;
     try { navigator.audioSession.type = 'ambient'; this.el = new Audio(HUSH); this.el.play().catch(() => {}); } catch {}
   },
-  ready() { try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} const a = this.el ||= new Audio(); a.onended = a.ontimeupdate = a.onerror = a.onpause = null; a.src = HUSH; a.play().catch(() => {}); return a; },  // unlocks sound inside the tap
-  hush() { if (this.el) { this.el.onended = this.el.ontimeupdate = this.el.onerror = this.el.onpause = null; this.el.pause(); } if (this.url) { URL.revokeObjectURL(this.url); this.url = null; } }
+  ready() { try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} const a = this.el ||= new Audio(); a.onended = a.ontimeupdate = a.onerror = a.onpause = a.onseeking = a.onloadedmetadata = null; a.src = HUSH; a.play().catch(() => {}); return a; },  // unlocks sound inside the tap
+  hush() { if (this.el) { this.el.onended = this.el.onseeking = this.el.ontimeupdate = this.el.onerror = this.el.onpause = null; this.el.pause(); } if (this.url) { URL.revokeObjectURL(this.url); this.url = null; } }
 };
 const say = {
   v: 0, id: 0, on: false, at: 0, tries: 0,
@@ -541,11 +541,12 @@ const say = {
     if (id !== this.id || me !== R) return;
     const at = d.t.v, last = R.e < at.length ? at[R.e] : Infinity;
     rec.url = URL.createObjectURL(d.blob); a.src = rec.url; a.preservesPitch = true;
-    a.onloadedmetadata = () => { if (id !== this.id) return; a.playbackRate = cfg('rate'); if (v > 1) a.currentTime = Math.max(0, at[v - 1] - .15); };
+    let set = false, jump = false; a.onseeking = () => jump = true;       // also the slider on the lock screen: verses jumped over were not heard
+    a.onloadedmetadata = () => { if (id !== this.id) return; set = true; a.playbackRate = cfg('rate'); if (v > 1) a.currentTime = Math.max(0, at[v - 1] - .15); };
     a.ontimeupdate = () => {
-      if (id !== this.id) return; if (a.currentTime >= last - .2) { this.hear(this.v, R.e); return this.end(); }
-      let n = at.findIndex(x => x > a.currentTime + .1); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(v, this.v, Math.min(R.e, n));
-      if (n !== this.v) { this.hear(this.v, n - 1); this.v = n; mark(); dock(); this.follow(n); }
+      if (id !== this.id || !set) return; if (a.currentTime >= last - .2 && !jump) { this.hear(this.v, R.e); return this.end(); }
+      let n = at.findIndex(x => x > a.currentTime + .2); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(R.s, Math.min(R.e, n));
+      const over = jump; jump = false; if (n !== this.v) { if (!over) this.hear(this.v, n - 1); this.v = n; mark(); dock(); this.follow(n); }
     };
     a.onended = () => { if (id === this.id) { this.hear(this.v, R.e); this.end(); } };
     a.onerror = () => { if (id === this.id) { this.stop(); this.phone(v); } };

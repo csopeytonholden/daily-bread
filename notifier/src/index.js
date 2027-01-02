@@ -7,15 +7,19 @@ const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, 
 const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const join = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 
-// The next moment, after `after`, when clocks in `tz` read `time` (HH:MM). Follows daylight saving time.
+// The next moment, after `after`, when clocks in `tz` read `time` (HH:MM), once a day.
+// When clocks jump forward over that time, it is the first moment after the jump (2:30 becomes 3:00).
+// When clocks fall back and the time comes twice, it is the first of the two.
 export function nextAt(time, tz, after) {
-  const [h, m] = time.split(':').map(Number);
+  const [h, m] = time.split(':').map(Number), DAY = 864e5;
   const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
   const wall = t => { const p = Object.fromEntries(f.formatToParts(t).map(x => [x.type, +x.value])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second); };
   const d = new Date(wall(after));
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const want = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + i, h, m);
-    let t = want - (wall(want) - want); t = want - (wall(t) - t);
+    const a = want - (wall(want - DAY) - (want - DAY)), b = want - (wall(want + DAY) - (want + DAY));   // using the clock of the day before, and of the day after
+    let t = wall(a) === want ? a : wall(b) === want ? b : null;
+    if (t === null) { let lo = Math.min(a, b) - 36e5, hi = Math.max(a, b) + 36e5; while (hi - lo > 1000) { const c = Math.floor((lo + hi) / 2000) * 1000; if (wall(c) >= want) hi = c; else lo = c; } t = hi; }
     if (t > after) return t;
   }
 }
@@ -93,7 +97,7 @@ export default {
     const head = { 'Access-Control-Allow-Origin': okOrigin ? origin : 'null', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin', 'Cache-Control': 'no-store' };
     const say = (o, status = 200) => Response.json(o, { status, headers: head });
     if (req.method === 'OPTIONS') return new Response(null, { headers: head });
-    if (path === '/' && req.method === 'GET') return say({ ok: true, service: 'Daily Bread reminders' });
+    if (path === '/' && req.method === 'GET') return say({ ok: true, service: 'Daily Bread reminders', version: 2 });
     if (!okOrigin) return say({ error: 'not allowed' }, 403);
     const hub = env.HUB.get(env.HUB.idFromName('main'));
     if (path === '/key' && req.method === 'GET') return say({ key: await hub.key() });

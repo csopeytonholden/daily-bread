@@ -33,7 +33,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
 // A new reader starts today. Copies from before this rule all began on January 1, 2027, so keep that date for them.
 // The tiny times (1, 2, 3) let a start date chosen in Settings or pasted in a progress code win.
 if (!window.claude && !S['s:start:mch']) { S['s:start:mch'] = Object.keys(S).length ? ['2027-01-01', 3] : [today(), 1]; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
-const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', layout: 'lines', label: 'both', rate: 1, reader: 'hannah', voice: '', auto: 'on' };
+const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', layout: 'lines', label: 'both', rate: 1, reader: 'hannah', voice: '', auto: 'on', swipe: 'on' };
 const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
 const cfg = k => get('s:' + k, DEF[k]);
 const put = (k, v) => { S[k] = [v, Date.now()]; dirty(k); };
@@ -215,7 +215,9 @@ const V = {
         h('div.set', {}, h('label', { for: 'rate' }, 'Read-aloud speed'), h('input', { id: 'rate', type: 'range', min: .7, max: 1.5, step: .1, value: cfg('rate'), onchange: e => put('s:rate', +e.target.value) })),
         voices.length > 0 && h('div.set', {}, h('label', { for: 'vo' }, 'Phone voice, when used'), (() => { const s = h('select', { id: 'vo', onchange: e => put('s:voice', e.target.value) }, h('option', { value: '' }, 'Phone default'), voices.map(v => h('option', { value: v.voiceURI }, v.name))); s.value = cfg('voice'); return s; })()),
         pick('auto', 'After a chapter is read aloud', [['on', 'Tick it and keep going'], ['off', 'Stop']]),
-        h('div.set', {}, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
+        pick('swipe', 'Swipes while reading', [['on', 'On'], ['off', 'Off']], 'Swipe right to go back. Swipe left to listen from the top of the screen.'),
+        h('button.btn.q', { style: 'margin-bottom:14px', onclick: () => swipeTips(true) }, 'Show me how'),
+        h('div.set', { style: 'border-top:1px solid var(--line)' }, h('b', {}, 'Highlights'), h('button.btn.q', { style: 'margin:8px 0 14px', onclick: () => go('set', { hl: 1 }) }, hl ? `See all ${hl}` : 'None yet'))),
       h('h2.sect', {}, 'Progress'), h('div.panel', { style: 'padding-top:16px' },
         h('p.note', { style: 'margin-top:0' }, `${p.items.filter(done).length} of ${p.items.length} readings done.`),
         sure('Mark read up to yesterday', 'Tap again to mark them all', () => p.items.forEach(i => { if (i.d < st.T && !done(i)) put(i.k, 'x'); })),
@@ -281,7 +283,7 @@ function rich(t) {                // {words of Christ} [words the translators ad
 }
 let R = null, sel = null, opts = false;
 async function openReader(i, list, at) {
-  say.stop();
+  say.stop(); rec.prime();
   if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
   R = { i, list }; sel = null; opts = false;
   const box = $('reader'); box.hidden = false;
@@ -296,6 +298,7 @@ async function openReader(i, list, at) {
   const ch = d.c[i.c - 1], s = i.s || 1, e = i.e || ch.length; R.ch = ch; R.s = s; R.e = e;
   $('txt').replaceChildren(h('h3', {}, ref(i)), s === 1 && d.t?.[i.c] ? h('p.pt', {}, d.t[i.c]) : '', ...ch.slice(s - 1, e).flatMap((t, x) => { const v = s + x; return [x && t[0] === '¶' ? h('span.br') : '', h('span.v', { id: 'v' + v, onclick: () => { sel = sel === v ? null : v; mark(); bar(); } }, h('sup', {}, String(v)), rich(t))]; }));
   mark(); if (at) { $('v' + at)?.scrollIntoView({ block: 'center' }); }
+  swipeTips();
   const nx = nextItem(); if (nx) book(nx.b).catch(() => {});
 }
 const nextItem = () => R?.list?.find(x => !done(x) && x.k !== R.i.item?.k);
@@ -337,6 +340,45 @@ function drawBar() {
     !R.list && nc && h('button.btn.q', { style: 'flex:none', 'aria-label': 'Next chapter', onclick: () => openReader(nc) }, ic('next')), ns));
 }
 
+// ---------- swipes: right goes back, left reads from the first whole verse on the screen ----------
+const swipe = { x: 0, y: 0, on: null };
+const pageTop = () => document.querySelector('#reader .rt')?.getBoundingClientRect().bottom || 0;
+function topVerse() {
+  const t = pageTop() - 2, l = [...document.querySelectorAll('#txt .v')], e = l.find(x => x.getBoundingClientRect().top >= t) || l[l.length - 1];
+  return e ? +e.id.slice(1) : R.s;
+}
+function swipeHint(dx) {
+  let p = $('swp'); if (!dx) { p?.remove(); $('txt')?.style.removeProperty('transform'); return; }
+  const ready = Math.abs(dx) > 70, back = dx > 0;
+  if (!p) $('reader').append(p = h('div', { id: 'swp', 'aria-hidden': 'true' }));
+  p.className = (back ? 'l' : 'r') + (ready ? ' go' : ''); const t = back ? 'Back' : 'Read from verse ' + swipe.v;
+  if (p.dataset.t !== t) { p.dataset.t = t; p.replaceChildren(ic(back ? 'back' : 'play'), t); }
+  $('txt').style.transform = `translateX(${Math.sign(dx) * Math.min(60, Math.abs(dx) * .45)}px)`;
+}
+$('reader').addEventListener('touchstart', e => { swipe.on = null; if (e.touches.length !== 1 || cfg('swipe') !== 'on' || opts || !R?.ch || $('tips') || !e.target.closest('#txt')) { swipe.x = null; return; } const t = e.touches[0]; swipe.x = t.clientX; swipe.y = t.clientY; }, { passive: true });
+$('reader').addEventListener('touchmove', e => {
+  if (swipe.x == null) return; const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if (e.touches.length > 1) { swipe.x = null; return swipeHint(0); }
+  if (swipe.on == null && Math.hypot(dx, dy) > 12) { swipe.on = Math.abs(dx) > 1.6 * Math.abs(dy); if (swipe.on) swipe.v = topVerse(); else swipe.x = null; }   // up and down stays scrolling
+  if (swipe.on) { if (e.cancelable) e.preventDefault(); swipe.dx = dx; swipeHint(dx || 1); }
+}, { passive: false });
+const swipeEnd = ok => { if (!swipe.on) return; const dx = swipe.dx, v = swipe.v; swipe.on = null; swipe.x = null; swipe.at = performance.now(); swipeHint(0); if (!ok || Math.abs(dx) < 70 || !R) return; if (dx > 0) closeReader(); else { sel = null; say.ask(v); } };
+$('reader').addEventListener('touchend', () => swipeEnd(true)); $('reader').addEventListener('touchcancel', () => swipeEnd(false));
+$('reader').addEventListener('click', e => { if (swipe.at && performance.now() - swipe.at < 350) { e.stopPropagation(); e.preventDefault(); } }, true);   // the end of a swipe is not a tap
+// The example: shown once, the first time a chapter is opened, and again from Settings.
+const TIPS = 'daily-bread-tips';
+function swipeTips(force) {
+  let seen = ''; try { seen = localStorage.getItem(TIPS); } catch {}
+  if ($('tips') || (!force && (seen || cfg('swipe') !== 'on'))) return;
+  const line = w => h('i', { style: `width:${w}%` }), page = (cls, label) => h('div.demo.' + cls, { 'aria-hidden': 'true' }, h('div.dp', {}, line(38), h('p.first', {}, h('b', {}, '20'), line(74), line(88)), h('p', {}, h('b', {}, '21'), line(80), line(52))), h('div.arrow', {}), h('div.finger', {}), h('div.tag', {}, ic(cls === 'goback' ? 'back' : 'play'), label));
+  const close = () => { try { localStorage.setItem(TIPS, '1'); } catch {} box.remove(); };
+  const box = h('div', { id: 'tips', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tipt', tabindex: -1 }, h('div.panel', {}, h('h2', { id: 'tipt' }, 'Two quick swipes'),
+    page('goback', 'Back'), h('p', {}, h('b', {}, 'Swipe right'), ' to go back.'),
+    page('listen', 'Verse 20'), h('p', {}, h('b', {}, 'Swipe left'), ' to listen. It starts at the first full verse at the top of your screen.'),
+    h('button.btn.wide', { onclick: close }, 'Got it'), h('p.note', {}, 'You can turn swipes off in Settings.')));
+  document.body.append(box); box.focus();
+}
+
 // ---------- read aloud, with the device's own voice ----------
 // Phones differ a lot here, so this code: never clears the voice unless it is really talking (Safari can lose the
 // next words), always names a voice, speaks in short pieces, tries again, and moves on even if a phone never says "done".
@@ -353,7 +395,11 @@ const rec = {                      // recorded chapters: fetched once, the last 
     return out;
   },
   load(who, b, c) { const k = `${who}.${b}.${c}`; return this.soon[k] ||= this.get(who, b, c).finally(() => setTimeout(() => delete this.soon[k], 0)); },
-  ready() { const a = this.el ||= new Audio(); a.onended = a.ontimeupdate = a.onerror = a.onpause = null; a.src = HUSH; a.play().catch(() => {}); return a; },  // unlocks sound inside the tap
+  prime() {                        // iPhones only let a tap start sound, so borrow the tap that opened the chapter; "ambient" leaves other apps' music playing
+    if (this.el || cfg('swipe') !== 'on' || !navigator.audioSession) return;
+    try { navigator.audioSession.type = 'ambient'; this.el = new Audio(HUSH); this.el.play().catch(() => {}); } catch {}
+  },
+  ready() { try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} const a = this.el ||= new Audio(); a.onended = a.ontimeupdate = a.onerror = a.onpause = null; a.src = HUSH; a.play().catch(() => {}); return a; },  // unlocks sound inside the tap
   hush() { if (this.el) { this.el.onended = this.el.ontimeupdate = this.el.onerror = this.el.onpause = null; this.el.pause(); } if (this.url) { URL.revokeObjectURL(this.url); this.url = null; } }
 };
 const say = {
@@ -389,10 +435,10 @@ const say = {
     a.onerror = () => { if (id === this.id) { this.stop(); this.phone(v); } };
     a.onpause = () => { if (id === this.id && !a.ended) { const w = this.v; this.stop(); this.at = w; mark(); } };   // a call or headphones pulled out
     try { navigator.mediaSession.metadata = new MediaMetadata({ title: ref(R.i), artist: cfg('name'), artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }] }); navigator.mediaSession.setActionHandler('pause', () => this.on && this.toggle()); navigator.mediaSession.setActionHandler('play', () => !this.on && R && this.toggle()); } catch {}
-    a.play().catch(() => { if (id === this.id) { this.stop(); this.at = v; mark(); toast('Tap play once more'); } });
+    a.play().catch(() => { if (id === this.id) { this.stop(); this.at = v; mark(); toast('Tap Listen to start'); } });
     const nx = nextItem(); if (nx) rec.load(who, nx.b, nx.c).catch(() => {});      // have the next chapter waiting
   },
-  follow(v) { const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 110 || b.bottom > innerHeight - ($('rb')?.classList.contains('down') ? 80 : $('rb')?.offsetHeight + 20))) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); },
+  follow(v) { const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < pageTop() || b.bottom > innerHeight - ($('rb')?.classList.contains('down') ? 80 : $('rb')?.offsetHeight + 20))) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); },
   phone(v) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return help();
     if (!R?.ch) return;
@@ -535,7 +581,7 @@ remAsk(); setTimeout(() => rem.sync().then(() => tab === 'set' && !sub && paint(
 try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch {}
 let seenDay = today();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else push(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && R) { e.preventDefault(); opts ? showOpts(false) : closeReader(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('tips')) { e.preventDefault(); $('tips').querySelector('.btn').click(); } else if (e.key === 'Escape' && R) { e.preventDefault(); opts ? showOpts(false) : closeReader(); } });
 // Updates: look for a new version on opening and on coming back to the app, then switch to it unless someone is reading.
 if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) {
   const sw = navigator.serviceWorker, had = !!sw.controller; let fresh = false;

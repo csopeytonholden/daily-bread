@@ -51,7 +51,7 @@ def order():
                 if (x[0],x[1]) not in s: s.add((x[0],x[1])); seen.append((x[0],x[1]))
     return [(v,b,c) for b,c in seen for v in VOICES]
 if __name__=='__main__':
-    shard,shards,mins=map(int,sys.argv[1:4]); t0=time.time(); have=done(); todo=[x for x in order()[shard::shards] if '%s/%d/%d'%x not in have]
+    shard,shards,mins=map(int,sys.argv[1:4]); t0=time.time(); have=done(); todo=[x for x in order() if '%s/%d/%d'%x not in have][shard::shards]   # share out only what is left
     print('to record',len(todo),flush=True)
     o=ort.SessionOptions(); o.intra_op_num_threads=int(os.environ.get('THREADS','2')); o.inter_op_num_threads=1
     k=Kokoro.from_session(ort.InferenceSession(f'{MODEL}/kokoro-v1.0.onnx',o,providers=['CPUExecutionProvider']),f'{MODEL}/voices-v1.0.bin')

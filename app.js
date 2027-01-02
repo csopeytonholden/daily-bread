@@ -14,7 +14,7 @@ const h = (tag, props = {}, ...kids) => {
   e.append(...kids.flat(9).filter(x => x != null && x !== false));
   return e;
 };
-const ICONS = { shelf: 'M4 4h4v16H4zM10 7h4v13h-4zM16 5l4-1 1 15-4 1z', today: 'M12 3v3M5 6l2 2M19 6l-2 2M7 14a5 5 0 0 1 10 0M3 18h18', days: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', play: 'M8 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', aa: 'M3 18l5-13 5 13M5 13h6M15 18l3-8 3 8M16 15h4', check: 'M5 12l5 5 9-10' };
+const ICONS = { shelf: 'M4 4h4v16H4zM10 7h4v13h-4zM16 5l4-1 1 15-4 1z', today: 'M12 3v3M5 6l2 2M19 6l-2 2M7 14a5 5 0 0 1 10 0M3 18h18', days: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', back: 'M15 5l-7 7 7 7', up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', next: 'M9 5l7 7-7 7', play: 'M8 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', aa: 'M3 18l5-13 5 13M5 13h6M15 18l3-8 3 8M16 15h4', check: 'M5 12l5 5 9-10' };
 const ic = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICONS[n]); s.append(p); return s; };
 const toast = t => { $('toast').replaceChildren(h('span', {}, t)); clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').replaceChildren(), 2600); };
 const pad = n => String(n).padStart(2, '0');
@@ -33,7 +33,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
 // A new reader starts today. Copies from before this rule all began on January 1, 2027, so keep that date for them.
 // The tiny times (1, 2, 3) let a start date chosen in Settings or pasted in a progress code win.
 if (!window.claude && !S['s:start:mch']) { S['s:start:mch'] = Object.keys(S).length ? ['2027-01-01', 3] : [today(), 1]; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
-const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', red: 'on', layout: 'lines', label: 'both', rate: 1, reader: 'hannah', voice: '', auto: 'on' };
+const DEF = { name: 'Daily Bread', plan: 'mch', look: 'leather', accent: '', first: 'shelf', missed: 'spread', size: 20, face: 'serif', layout: 'lines', label: 'both', rate: 1, reader: 'hannah', voice: '', auto: 'on' };
 const get = (k, d) => { const e = S[k]; return e && e[0] != null ? e[0] : d; };
 const cfg = k => get('s:' + k, DEF[k]);
 const put = (k, v) => { S[k] = [v, Date.now()]; dirty(k); };
@@ -248,7 +248,6 @@ const V = {
 const readOpts = pick => [
   h('div.set', {}, h('label', { for: 'fs' }, 'Text size'), h('input', { id: 'fs', type: 'range', min: 16, max: 32, step: 1, value: cfg('size'), oninput: e => document.documentElement.style.setProperty('--fs', e.target.value + 'px'), onchange: e => put('s:size', +e.target.value) })),
   pick('face', 'Typeface', [['serif', 'Old-style'], ['sans', 'Plain']]),
-  pick('red', 'Words of Christ in red', [['on', 'On'], ['off', 'Off']]),
   pick('layout', 'Verses', [['lines', 'One per line'], ['para', 'Paragraphs']]),
   pick('reader', 'Who reads aloud', READERS)];
 function apply() {
@@ -256,7 +255,7 @@ function apply() {
   const a = cfg('accent'); if (a) { r.style.setProperty('--acc', a); r.style.setProperty('--acct', '#fff'); } else { r.style.removeProperty('--acc'); r.style.removeProperty('--acct'); }
   r.style.setProperty('--fs', cfg('size') + 'px'); r.style.setProperty('--read', cfg('face') === 'sans' ? 'system-ui,sans-serif' : "'EB Garamond',Georgia,serif");
   if (!window.claude) document.title = cfg('name');
-  $('txt')?.classList.toggle('nored', cfg('red') === 'off'); $('txt')?.classList.toggle('para', cfg('layout') === 'para');
+  $('txt')?.classList.toggle('para', cfg('layout') === 'para');
 }
 function paint(soft) {
   if (soft && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && /^(nm|pn|bk|rt)$/.test(document.activeElement.id)) return;
@@ -286,7 +285,10 @@ async function openReader(i, list, at) {
   if (!i.k) { const m = plan().items.filter(x => x.b === i.b && x.c === i.c); i = { ...i, item: m.find(x => !done(x)) || m[0] }; } else i = { ...i, item: i };
   R = { i, list }; sel = null; opts = false;
   const box = $('reader'); box.hidden = false;
-  box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: closeReader }, ic('back')), h('h2', {}, ref(i)), h('button', { 'aria-label': 'Text options', onclick: () => { opts = !opts; drawOpts(); } }, ic('aa')), h('button', { id: 'pl', 'aria-label': 'Read aloud', onclick: () => say.toggle() }, ic('play'))), h('div.opts', { id: 'ro', hidden: true }), h('div', { id: 'txt' }, 'Opening…'), h('div.rb', { id: 'rb' }));
+  box.replaceChildren(h('div.rt', {}, h('button', { 'aria-label': 'Close', onclick: () => opts ? showOpts(false) : closeReader() }, ic('back')), h('h2', {}, ref(i)),
+    h('button.lab', { id: 'aa', 'aria-expanded': false, onclick: () => showOpts(!opts) }, ic('aa'), 'Options'), h('button.lab', { id: 'pl', onclick: () => say.toggle() }, ic('play'), 'Listen')),
+    h('div', { id: 'txt' }, 'Opening…'), h('div.rb', { id: 'rb' }), h('div', { id: 'shade', hidden: true, onclick: () => showOpts(false) }), h('div', { id: 'ro', role: 'dialog', 'aria-label': 'Reading options', hidden: true }));
+  box.onscroll = () => dock();
   box.scrollTop = 0; apply(); bar();
   const me = R; let d;
   try { d = await book(i.b); } catch { if (me === R) $('txt').replaceChildren(h('p', {}, 'This chapter could not load. Check your connection.'), h('button.btn', { onclick: () => openReader(i.k ? i.item : { b: i.b, c: i.c }, list) }, 'Try again')); return; }
@@ -299,12 +301,30 @@ async function openReader(i, list, at) {
 const nextItem = () => R?.list?.find(x => !done(x) && x.k !== R.i.item?.k);
 const mark = () => document.querySelectorAll('#txt .v').forEach(e => { const v = +e.id.slice(1), c = get(`h:${R.i.b}.${R.i.c}.${v}`, 0); e.className = 'v' + (c ? ' h' + c : '') + (v === sel ? ' on' : '') + (v === say.v ? ' say' : ''); });
 function closeReader() { say.stop(); R = null; $('reader').hidden = true; $('reader').replaceChildren(); paint(true); }
-function drawOpts() {
-  $('ro').hidden = !opts; if (!opts) return;
-  const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); if (k === 'reader' && say.on) say.start(say.v); drawOpts(); } }, t))));
-  $('ro').replaceChildren(...readOpts(pick)); $('reader').scrollTop = 0;
+function showOpts(on) {             // a sheet over the page, closed by Done, the dimmed page, Aa again or the back arrow
+  opts = on; $('ro').hidden = $('shade').hidden = !on; $('aa').setAttribute('aria-expanded', on); if (on) { drawOpts(); $('ro').scrollTop = 0; } else $('aa').focus({ preventScroll: true });
 }
-function bar() {
+function drawOpts() {
+  const pick = (k, label, o) => h('div.set', {}, h('b', {}, label), h('div.seg', {}, o.map(([v, t]) => h('button', { 'aria-pressed': String(cfg(k)) === String(v), onclick: () => { put('s:' + k, v); apply(); if (k === 'reader' && say.on) say.start(say.v); drawOpts(); } }, t))));
+  $('ro').replaceChildren(h('div.rohead', {}, h('h3', {}, 'Reading options'), h('button.btn', { onclick: () => showOpts(false) }, 'Done')), h('div.robody', {}, readOpts(pick)));
+}
+// While a chapter is read aloud the bottom bar slides away, leaving an arrow. It comes back for the last two verses,
+// at the bottom of the page, when paused, and when there is something to choose. The arrow overrides all of that.
+function dock() {
+  const rb = $('rb'); if (!R || !rb) return;
+  const end = $('v' + R.e)?.getBoundingClientRect(), last = !!end && end.bottom < innerHeight - 20, near = last || (say.on && say.v >= R.e - 1);
+  if (near !== R.near) { R.near = near; if (near) R.hand = null; }
+  const down = say.on && !sel && !$('ch') && (R.hand ? R.hand === 'down' : !near);
+  let tab = $('tab');
+  if (!say.on || sel || $('ch')) tab?.remove();
+  else {
+    if (!tab) rb.append(tab = h('button', { id: 'tab', onclick: () => { R.hand = rb.classList.contains('down') ? 'up' : 'down'; dock(); } }));
+    if (tab.dataset.d !== String(down)) { tab.dataset.d = down; tab.replaceChildren(ic(down ? 'up' : 'down')); tab.setAttribute('aria-label', down ? 'Show the bottom bar' : 'Hide the bottom bar'); tab.setAttribute('aria-expanded', !down); }
+  }
+  rb.classList.toggle('down', down); if (rb.firstElementChild && rb.firstElementChild !== tab) rb.firstElementChild.inert = down;
+}
+function bar() { drawBar(); dock(); }
+function drawBar() {
   const { i } = R, it = i.item, k = v => `h:${i.b}.${i.c}.${v}`;
   if (sel) return $('rb').replaceChildren(h('div', {}, [1, 2, 3, 4].map(c => h('button.dot.h' + c, { 'aria-label': ['Yellow', 'Green', 'Blue', 'Pink'][c - 1] + ' highlight', onclick: () => { put(k(sel), get(k(sel), 0) === c ? null : c); sel = null; mark(); bar(); } })),
     h('button.btn.q', { onclick: async () => { const t = `${plain(R.ch[sel - 1])} (${nm(i.b)} ${i.c}:${sel} KJV)`; try { await navigator.clipboard.writeText(t); toast('Verse copied'); } catch { toast('Copying is blocked here'); } sel = null; mark(); bar(); } }, 'Copy'), h('button.btn.q', { onclick: () => { const v = sel; sel = null; bar(); say.ask(v); } }, 'Listen')));
@@ -338,11 +358,11 @@ const rec = {                      // recorded chapters: fetched once, the last 
 };
 const say = {
   v: 0, id: 0, on: false, at: 0, tries: 0,
-  icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play')); b.setAttribute('aria-label', this.on ? 'Pause' : 'Read aloud'); } },
+  icon() { const b = $('pl'); if (b) { b.replaceChildren(ic(this.on ? 'pause' : 'play'), this.on ? 'Pause' : 'Listen'); } },
   quiet() { clearInterval(this.watch); rec.hush(); const s = window.speechSynthesis; if (s && (s.speaking || s.pending)) { s.cancel(); this.cutAt = Date.now(); } return Date.now() - (this.cutAt || 0) < 250; },
   stop() { this.id++; const was = this.on; this.on = false; this.v = 0; this.at = 0; const cut = this.quiet(); this.icon(); if (was && R) bar(); return cut; },
   toggle() { if (this.on) { const v = this.v; this.stop(); this.at = v; if (R) mark(); } else this.ask(this.at || R?.s || 1); },
-  ask(v) { if (S['s:reader']?.[0]) this.start(v); else chooser(v); },          // the first play asks who should read; after that it just plays
+  ask(v) { if (R) R.hand = R.near = null; if (S['s:reader']?.[0]) this.start(v); else chooser(v); },          // the first play asks who should read; after that it just plays
   voice() {
     const l = speechSynthesis.getVoices(), en = l.filter(x => /^en/i.test(x.lang)), us = en.filter(x => /^en[-_]US/i.test(x.lang));
     return l.find(x => x.voiceURI === cfg('voice')) || us.find(x => x.default) || us.find(x => x.localService) || us[0] || en.find(x => x.localService) || en[0] || null;
@@ -363,7 +383,7 @@ const say = {
     a.ontimeupdate = () => {
       if (id !== this.id) return; if (a.currentTime >= last - .2) return this.end();
       let n = at.findIndex(x => x > a.currentTime + .1); n = n < 0 ? at.length : Math.max(1, n); n = Math.max(R.s, Math.min(R.e, n));
-      if (n !== this.v) { this.v = n; mark(); this.follow(n); }
+      if (n !== this.v) { this.v = n; mark(); dock(); this.follow(n); }
     };
     a.onended = () => id === this.id && this.end();
     a.onerror = () => { if (id === this.id) { this.stop(); this.phone(v); } };
@@ -372,7 +392,7 @@ const say = {
     a.play().catch(() => { if (id === this.id) { this.stop(); this.at = v; mark(); toast('Tap play once more'); } });
     const nx = nextItem(); if (nx) rec.load(who, nx.b, nx.c).catch(() => {});      // have the next chapter waiting
   },
-  follow(v) { const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 90 || b.bottom > innerHeight - 150)) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); },
+  follow(v) { const e = $('v' + v), b = e?.getBoundingClientRect(); if (b && (b.top < 110 || b.bottom > innerHeight - ($('rb')?.classList.contains('down') ? 80 : $('rb')?.offsetHeight + 20))) e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); },
   phone(v) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return help();
     if (!R?.ch) return;
@@ -384,7 +404,7 @@ const say = {
   line(v, id) {
     if (id !== this.id || !R) return;
     if (v > R.e) return this.end();
-    this.v = v; mark(); this.follow(v);
+    this.v = v; mark(); dock(); this.follow(v);
     const parts = plain(R.ch[v - 1]).match(/.{1,170}(?:[,.;:?!](?=\s)|\s|$)/g)?.map(x => x.trim()).filter(Boolean) || [];
     this.piece(parts, 0, v, id);
   },
@@ -422,6 +442,7 @@ function chooser(v) {
   $('rb').replaceChildren(h('div', { id: 'ch', role: 'group', 'aria-label': 'Who should read?' }, h('h3', { style: 'flex:1 0 60%;font-size:25px' }, 'Who should read?'), h('button.btn.q', { style: 'flex:none', onclick: bar }, 'Close'),
     READERS.map(([k, n]) => h('button.btn' + (k === now ? '' : '.q'), { 'aria-pressed': k === now, style: 'flex:1 0 40%;flex-direction:column;min-height:62px;line-height:1.2', onclick: () => { put('s:reader', k); say.start(v); } }, n, h('small', { style: 'font-weight:400;font-size:14px' }, about[k]))),
     h('p.note', { style: 'flex:1 0 100%;margin:0;text-align:center' }, 'Your choice is saved for next time')));
+  dock();
 }
 const hideHelp = () => $('hp')?.remove();
 function help() {
@@ -514,7 +535,7 @@ remAsk(); setTimeout(() => rem.sync().then(() => tab === 'set' && !sub && paint(
 try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch {}
 let seenDay = today();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (seenDay !== today()) { seenDay = today(); month = null; if (!R) paint(); } } else push(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && R) { e.preventDefault(); closeReader(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && R) { e.preventDefault(); opts ? showOpts(false) : closeReader(); } });
 // Updates: look for a new version on opening and on coming back to the app, then switch to it unless someone is reading.
 if (!window.claude && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && document.querySelector('link[rel=manifest]')) {
   const sw = navigator.serviceWorker, had = !!sw.controller; let fresh = false;
